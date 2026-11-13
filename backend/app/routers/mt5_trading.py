@@ -28,6 +28,7 @@ from backend.app.services.mt5_live_engine import (
 from backend.app.analytics.mt5_risk_analyzer import (
     fetch_and_pair_mt5_deals,
     compute_risk_metrics,
+    compute_strategy_breakdown,
     run_monte_carlo_stress_test,
     run_volatility_scenario_stress_test,
 )
@@ -47,6 +48,10 @@ class MT5LiveConfigModel(BaseModel):
     zscore_exit: Optional[float] = None
     enable_time_exit: Optional[bool] = None
     max_holding_minutes: Optional[float] = None
+    strategy_slots: Optional[Dict[str, Dict[str, Any]]] = None
+    max_total_lots_per_symbol: Optional[float] = None
+    max_total_open_positions: Optional[int] = None
+    max_daily_floating_loss_usd: Optional[float] = None
 
 
 @router.get("/engine/status")
@@ -160,13 +165,21 @@ def close_ticker_positions(ticker: str):
 def get_risk_analysis(
     days: int = Query(default=90, ge=1, le=3650),
     symbol: Optional[str] = Query(default=None),
-    magic: Optional[int] = Query(default=None)
+    magic: Optional[int] = Query(default=None),
+    strategy_id: Optional[str] = Query(default=None),
 ):
     """
-    Computes institutional risk metrics & Monte Carlo simulations from MT5 trade deals.
-    Asset-agnostic and strategy-agnostic.
+    Computes institutional risk metrics, per-strategy attribution, & Monte Carlo
+    simulations from MT5 trade deals.
     """
-    trades = fetch_and_pair_mt5_deals(days=days, symbol=symbol, magic=magic)
+    all_trades = fetch_and_pair_mt5_deals(days=days, symbol=symbol, magic=magic)
+    by_strategy = compute_strategy_breakdown(all_trades)
+
+    if strategy_id and strategy_id.upper() != "ALL":
+        trades = [t for t in all_trades if t.get("strategy_id") == strategy_id]
+    else:
+        trades = all_trades
+
     metrics = compute_risk_metrics(trades)
     monte_carlo = run_monte_carlo_stress_test(trades)
     return {
@@ -174,10 +187,12 @@ def get_risk_analysis(
         "query": {
             "days": days,
             "symbol": symbol or "ALL",
-            "magic": magic or "ALL"
+            "magic": magic or "ALL",
+            "strategy_id": strategy_id or "ALL",
         },
         "metrics": metrics,
-        "monte_carlo": monte_carlo
+        "monte_carlo": monte_carlo,
+        "by_strategy": by_strategy,
     }
 
 

@@ -3,7 +3,7 @@
 MIMIR Strategy Hub: Organized Topic Modules
 """
 from .gold import GoldMathScalperStrategy, GoldNewsSentimentStrategy
-from .momentum import BongScalperStrategy, VolumeExhaustionReversalStrategy
+from .momentum import BongScalperStrategy, VolumeExhaustionReversalStrategy, OrderFlowScalperStrategy
 from .mean_reversion import MeanReversionStrategy, BollingerBandStrategy
 from .arbitrage import DualHedgeStrategy, PairStatArbitrageStrategy
 from .flagship import WarRigStrategy
@@ -13,6 +13,7 @@ __all__ = [
     "GoldNewsSentimentStrategy",
     "BongScalperStrategy",
     "VolumeExhaustionReversalStrategy",
+    "OrderFlowScalperStrategy",
     "MeanReversionStrategy",
     "BollingerBandStrategy",
     "DualHedgeStrategy",

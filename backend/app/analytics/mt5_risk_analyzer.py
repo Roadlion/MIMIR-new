@@ -29,6 +29,26 @@ from bong_strats.strategies.gold.gold_math_scalper import GoldMathScalperStrateg
 from bong_strats.strategies.gold.gold_news_sentiment import GoldNewsSentimentStrategy
 
 
+def classify_trade_strategy(magic: int, comment: str) -> Dict[str, str]:
+    """Map MT5 magic number and entry comment to a canonical MIMIR strategy ID & label."""
+    c_raw = str(comment or "").strip()
+    c_low = c_raw.lower()
+
+    if magic == 202611 or c_raw.startswith("OF_"):
+        return {"strategy_id": "order_flow_scalper", "strategy_label": "Order-Flow Momentum Sweep"}
+    if magic == 202609 or c_raw.startswith("GM_") or "gold_math_sc" in c_low:
+        return {"strategy_id": "gold_math_scalper", "strategy_label": "Gold Math Scalper"}
+    if magic == 202610 or c_raw.startswith("GS_") or "gold_news_se" in c_low:
+        return {"strategy_id": "gold_news_sentiment", "strategy_label": "Gold News Sentiment"}
+    if "manual" in c_low:
+        return {"strategy_id": "manual", "strategy_label": "Manual UI Trade"}
+    if magic == 202409:
+        return {"strategy_id": "war_rig", "strategy_label": "War Rig Engine"}
+    if magic == 202608:
+        return {"strategy_id": "stat_arb", "strategy_label": "Stat-Arb APU"}
+    return {"strategy_id": f"magic_{magic}", "strategy_label": f"Other (Magic {magic})"}
+
+
 def fetch_and_pair_mt5_deals(
     days: int = 90,
     symbol: Optional[str] = None,
@@ -106,6 +126,10 @@ def fetch_and_pair_mt5_deals(
 
         sym = last_exit.symbol.strip()
         clean_sym = sym.replace(".US", "").replace("#", "")
+        entry_comment = str(first_entry.comment or "").strip() if first_entry and getattr(first_entry, "comment", None) else ""
+        trade_comment = entry_comment or str(last_exit.comment or "")
+        trade_magic = int(last_exit.magic)
+        strat_info = classify_trade_strategy(trade_magic, trade_comment)
 
         paired_trades.append({
             "position_id": pos_id,
@@ -123,13 +147,51 @@ def fetch_and_pair_mt5_deals(
             "open_time": datetime.fromtimestamp(open_time_epoch).strftime("%Y-%m-%d %H:%M:%S"),
             "close_time": datetime.fromtimestamp(close_time_epoch).strftime("%Y-%m-%d %H:%M:%S"),
             "close_epoch": close_time_epoch,
-            "magic": int(last_exit.magic),
-            "comment": str(last_exit.comment or "")
+            "magic": trade_magic,
+            "comment": trade_comment,
+            "strategy_id": strat_info["strategy_id"],
+            "strategy_label": strat_info["strategy_label"],
         })
 
     # Sort closed trades chronologically by close time
     paired_trades.sort(key=lambda x: x["close_epoch"])
     return paired_trades
+
+
+def compute_strategy_breakdown(trades: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Aggregate P&L and risk metrics per strategy to identify winning vs. bleeding sleeves."""
+    if not trades:
+        return []
+
+    grouped: Dict[str, List[Dict[str, Any]]] = {}
+    labels: Dict[str, str] = {}
+    for t in trades:
+        sid = t.get("strategy_id") or f"magic_{t.get('magic', 0)}"
+        labels[sid] = t.get("strategy_label") or sid
+        grouped.setdefault(sid, []).append(t)
+
+    breakdown: List[Dict[str, Any]] = []
+    for sid, group_trades in grouped.items():
+        m = compute_risk_metrics(group_trades)
+        breakdown.append({
+            "strategy_id": sid,
+            "strategy_label": labels[sid],
+            "total_trades": m["total_trades"],
+            "win_count": m["win_count"],
+            "loss_count": m["loss_count"],
+            "win_rate_pct": m["win_rate_pct"],
+            "net_pnl": m["net_pnl"],
+            "gross_profit": m["gross_profit"],
+            "profit_factor": m["profit_factor"],
+            "max_drawdown_dollars": m["max_drawdown_dollars"],
+            "expectancy_per_trade": m["expectancy_per_trade"],
+            "health_grade": m["health_grade"],
+            "health_score": m["health_score"],
+            "verdict": m["verdict"],
+        })
+
+    breakdown.sort(key=lambda x: x["net_pnl"], reverse=True)
+    return breakdown
 
 
 def compute_risk_metrics(trades: List[Dict[str, Any]]) -> Dict[str, Any]:

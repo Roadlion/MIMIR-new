@@ -12,9 +12,12 @@ except ImportError:
 _mt5_lock = threading.RLock()
 
 # Default magic numbers for MIMIR subsystems
-MIMIR_MAGIC = 202409       # War Rig Single-Shaft Transmission
-STAT_ARB_MAGIC = 202608    # Stat-Arb Auxiliary Power Unit (APU)
-AUTHORIZED_MAGICS = {MIMIR_MAGIC, STAT_ARB_MAGIC}
+MIMIR_MAGIC = 202409         # War Rig Single-Shaft Transmission
+STAT_ARB_MAGIC = 202608      # Stat-Arb Auxiliary Power Unit (APU)
+GOLD_MATH_MAGIC = 202609     # Gold Math Scalper
+GOLD_SENTIMENT_MAGIC = 202610  # Gold News Sentiment
+ORDER_FLOW_MAGIC = 202611    # Order-Flow Momentum Sweep Strategy
+AUTHORIZED_MAGICS = {MIMIR_MAGIC, STAT_ARB_MAGIC, GOLD_MATH_MAGIC, GOLD_SENTIMENT_MAGIC, ORDER_FLOW_MAGIC}
 
 # Human-readable translations for MT5 trade return codes
 MT5_RETCODE_DESCRIPTIONS = {
