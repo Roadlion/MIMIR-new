@@ -3,6 +3,7 @@
 import json
 import traceback
 import math
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from typing import List, Dict, Optional, Any, Tuple
 from datetime import date, datetime, timedelta
@@ -266,13 +267,14 @@ def _select_strike_otm(chain: OptionsChain, expiration: date, option_type: str, 
 
 def _compute_risk_grade(strategy: Strategy) -> str:
     max_loss = strategy.max_loss
-    if max_loss == float('inf'):
+    if max_loss is None or abs(float(max_loss)) == float('inf'):
         return 'EXTREME'
-        
-    # Heuristic based on max loss per contract
-    if max_loss < 200:
+
+    # strategy_builder represents max_loss as a negative number; use magnitude
+    loss_mag = abs(float(max_loss))
+    if loss_mag < 200:
         return 'LOW'
-    elif max_loss < 1000:
+    elif loss_mag < 1000:
         return 'MEDIUM'
     else:
         return 'HIGH'
@@ -322,10 +324,13 @@ def select_strategies(signals: SignalBundle, chain: OptionsChain, top_k: int = 5
     exp_date = _select_expiration(chain, 35)
     
     def _mid_price(c: Any) -> float:
-        if not c: return 0.0
-        bid = getattr(c, 'bid', 0.0)
-        ask = getattr(c, 'ask', 0.0)
-        return (bid + ask) / 2 if bid and ask else getattr(c, 'last_price', 0.0)
+        if not c:
+            return 0.0
+        bid = float(getattr(c, 'bid', 0.0) or 0.0)
+        ask = float(getattr(c, 'ask', 0.0) or 0.0)
+        if bid > 0 and ask > 0:
+            return (bid + ask) / 2.0
+        return float(getattr(c, 'mid', 0.0) or getattr(c, 'last', 0.0) or getattr(c, 'last_price', 0.0) or 0.0)
     
     atm_call = _select_strike_atm(chain, exp_date, 'call', price)
     atm_put = _select_strike_atm(chain, exp_date, 'put', price)
@@ -336,7 +341,8 @@ def select_strategies(signals: SignalBundle, chain: OptionsChain, top_k: int = 5
         if strong_bullish:
             if high_iv:
                 if atm_put and otm_put:
-                    strategies.append(build_bull_put_spread(signals.ticker, price, otm_put.strike, atm_put.strike, exp_date, _mid_price(otm_put), _mid_price(atm_put)))
+                    short_p, long_p = (atm_put, otm_put) if atm_put.strike >= otm_put.strike else (otm_put, atm_put)
+                    strategies.append(build_bull_put_spread(signals.ticker, price, short_p.strike, long_p.strike, exp_date, _mid_price(short_p), _mid_price(long_p)))
                 if otm_put:
                     strategies.append(build_cash_secured_put(signals.ticker, price, otm_put.strike, exp_date, _mid_price(otm_put)))
             else:
@@ -353,12 +359,14 @@ def select_strategies(signals: SignalBundle, chain: OptionsChain, top_k: int = 5
                 if otm_put:
                     strategies.append(build_long_put(signals.ticker, price, otm_put.strike, exp_date, _mid_price(otm_put)))
                 if atm_put and otm_put:
-                    strategies.append(build_bear_put_spread(signals.ticker, price, otm_put.strike, atm_put.strike, exp_date, _mid_price(otm_put), _mid_price(atm_put)))
+                    long_p, short_p = (atm_put, otm_put) if atm_put.strike >= otm_put.strike else (otm_put, atm_put)
+                    strategies.append(build_bear_put_spread(signals.ticker, price, long_p.strike, short_p.strike, exp_date, _mid_price(long_p), _mid_price(short_p)))
         else:
             if atm_call and otm_call:
                 strategies.append(build_bull_call_spread(signals.ticker, price, atm_call.strike, otm_call.strike, exp_date, _mid_price(atm_call), _mid_price(otm_call)))
             if atm_put and otm_put:
-                strategies.append(build_bear_put_spread(signals.ticker, price, otm_put.strike, atm_put.strike, exp_date, _mid_price(otm_put), _mid_price(atm_put)))
+                long_p, short_p = (atm_put, otm_put) if atm_put.strike >= otm_put.strike else (otm_put, atm_put)
+                strategies.append(build_bear_put_spread(signals.ticker, price, long_p.strike, short_p.strike, exp_date, _mid_price(long_p), _mid_price(short_p)))
             if otm_call:
                 strategies.append(build_long_call(signals.ticker, price, otm_call.strike, exp_date, _mid_price(otm_call)))
 
@@ -455,12 +463,17 @@ def rank_strategies(candidates: List[Strategy], signals: SignalBundle) -> List[S
         max_prof = strat.max_profit
         max_loss = strat.max_loss
         
-        # Expected value rough estimation
-        if max_loss != float('inf'):
-            ev = (pop * max_prof) - ((1 - pop) * max_loss)
-        else:
-            # Penalty for undefined risk
-            ev = (pop * max_prof) - ((1 - pop) * (signals.current_price * 100 * 0.2)) # Arbitrary 20% downside
+        eff_profit = (
+            float(max_prof)
+            if (max_prof is not None and max_prof != float('inf'))
+            else float(signals.current_price * 100 * 0.15)
+        )
+        eff_loss = (
+            abs(float(max_loss))
+            if (max_loss is not None and abs(float(max_loss)) != float('inf'))
+            else float(signals.current_price * 100 * 0.20)
+        )
+        ev = (pop * eff_profit) - ((1.0 - pop) * eff_loss)
             
         # Adjust conviction based on strategy match with PoP
         strat_conviction = min(base_conviction * (pop + 0.5), 1.0)
@@ -547,24 +560,4 @@ def generate_recommendations(ticker: str, top_k: int = 5, use_llm: bool = True) 
         traceback.print_exc()
         return []
 
-from concurrent.futures import ThreadPoolExecutor
-
-def scan_universe(tickers: Optional[List[str]] = None, top_k: int = 10) -> List[StrategyRecommendation]:
-    target_tickers = tickers if tickers else DEFAULT_TICKERS
-    all_recs = []
-    
-    print(f"[CASINO_RECOMMENDER] Fast parallel scanning universe of {len(target_tickers)} tickers")
-    
-    def process_ticker(t: str) -> List[StrategyRecommendation]:
-        return generate_recommendations(t, top_k=1, use_llm=False)
-
-    with ThreadPoolExecutor(max_workers=min(len(target_tickers), 10)) as executor:
-        results = executor.map(process_ticker, target_tickers)
-        for recs in results:
-            if recs:
-                all_recs.extend(recs)
-            
-    # Sort all by conviction
-    all_recs.sort(key=lambda x: x.conviction, reverse=True)
-    return all_recs[:top_k]
 

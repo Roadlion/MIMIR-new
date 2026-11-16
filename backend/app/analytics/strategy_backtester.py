@@ -453,10 +453,25 @@ def run_strategy_simulation(
     combined_drawdown = combined_equity.div(combined_equity.cummax()).sub(1.0)
 
     # 4. Compute Master Metrics
-    periods_per_year = 252 * 24 if "h" in timeframe.lower() else (252 if "d" in timeframe.lower() else 252 * 24 * 12)
+    tf_key = timeframe.lower().strip()
+    periods_map = {
+        "1d": 252,
+        "4h": 252 * 2,
+        "1h": 252 * 7,
+        "30m": 252 * 13,
+        "15m": 252 * 26,
+        "5m": 252 * 78,
+        "1m": 252 * 390,
+    }
+    periods_per_year = periods_map.get(tf_key, 252 * 7 if "h" in tf_key else (252 if "d" in tf_key else 252 * 78))
     vol = float(combined_strategy_returns.std())
     sharpe = float(combined_strategy_returns.mean() / vol * np.sqrt(periods_per_year)) if vol > 0 else 0.0
-    ann_return = float(combined_equity.iloc[-1] - 1.0) * 100.0
+    total_ret = float(combined_equity.iloc[-1] - 1.0)
+    years = max(len(combined_strategy_returns) / float(periods_per_year), 1.0 / 252.0)
+    if years >= 0.05:
+        ann_return = ((1.0 + max(-0.999, total_ret)) ** (1.0 / years) - 1.0) * 100.0
+    else:
+        ann_return = total_ret * 100.0
     max_dd = float(combined_drawdown.min()) * 100.0
     
     all_trades = []

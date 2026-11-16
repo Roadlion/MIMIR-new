@@ -91,10 +91,10 @@ def query_asset_pricing(ticker: str, days_back: int = 7) -> str:
     except Exception as e:
         return f"Error querying pricing: {e}"
 
-def query_portfolio(ticker: str = None, days_back: int = None, limit: int = None) -> str:
+def query_portfolio(ticker: str = None, days_back: int = None, limit: int = None, user_id: int = 1) -> str:
     """Retrieve the user's complete portfolio transaction history and holdings ledger. If limit is not specified, returns ALL records."""
-    where_clauses = []
-    params = []
+    where_clauses = ["user_id = %s"]
+    params = [int(user_id)]
     
     if ticker:
         where_clauses.append("ticker = %s")
@@ -462,7 +462,12 @@ def execute_oracle_tool(name: str, args: dict) -> str:
     elif name == "query_asset_pricing":
         return query_asset_pricing(tk, args.get("days_back", 7))
     elif name == "query_portfolio":
-        return query_portfolio(args.get("ticker"), args.get("days_back"), args.get("limit"))
+        return query_portfolio(
+            args.get("ticker"),
+            args.get("days_back"),
+            args.get("limit"),
+            user_id=args.get("_user_id", 1),
+        )
     elif name == "query_trade_signals":
         return query_trade_signals(args.get("ticker"), args.get("status"), args.get("days_back"), args.get("limit"))
     elif name == "query_backtest_history":

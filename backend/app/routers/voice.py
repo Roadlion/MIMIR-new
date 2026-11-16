@@ -1,5 +1,6 @@
 # backend/app/routers/voice.py - Mimir Voice Router (Instant Voice Routing Active)
 from fastapi import APIRouter, HTTPException
+import asyncio
 import json
 import logging
 import datetime
@@ -26,13 +27,8 @@ def get_voice_status():
         "status": "ready"
     }
 
-@router.get("/recap")
-async def get_market_and_portfolio_recap():
-    """
-    Generates a Jarvis-style voice recap of overnight market moves and portfolio impacts,
-    voiced in Mimir's authentic Scottish persona.
-    """
-    # 1. Fetch user portfolio holdings from DB
+def _build_voice_recap_payload() -> Dict[str, Any]:
+    """Synchronously loads portfolio/sentiment data and requests LLM voice script."""
     portfolio_items = []
     conn = get_db_connection_dict()
     cur = conn.cursor()
@@ -42,10 +38,11 @@ async def get_market_and_portfolio_recap():
             SELECT ticker, buy_price, quantity, transaction_type, order_date
             FROM {settings.mimir_schema}.mimir_portfolio
             WHERE source IS NULL OR source = 'MANUAL' OR source = ''
+            ORDER BY order_date ASC, id ASC
         """)
         rows = cur.fetchall()
         
-        # Aggregate holdings
+        # Aggregate holdings with proportional cost-basis reduction on partial sells
         holdings_map = {}
         for r in rows:
             ticker = r["ticker"].upper()
@@ -60,7 +57,15 @@ async def get_market_and_portfolio_recap():
                 holdings_map[ticker]["qty"] += qty
                 holdings_map[ticker]["total_cost"] += qty * price
             elif tx_type == "SELL":
-                holdings_map[ticker]["qty"] -= qty
+                prev_qty = holdings_map[ticker]["qty"]
+                if prev_qty > 0:
+                    avg_before = holdings_map[ticker]["total_cost"] / prev_qty
+                    new_qty = max(0.0, prev_qty - qty)
+                    holdings_map[ticker]["qty"] = new_qty
+                    holdings_map[ticker]["total_cost"] = new_qty * avg_before
+                else:
+                    holdings_map[ticker]["qty"] = 0.0
+                    holdings_map[ticker]["total_cost"] = 0.0
                 
         for t, data in holdings_map.items():
             if data["qty"] > 0:
@@ -165,6 +170,24 @@ Provide your response as JSON."""
         voice_script = "Well now, Brother. Market data is flowing into Valhalla as we speak. Keep an eye on your positions and mind your stop-losses today!"
         market_summary = "Market intelligence active."
         portfolio_digest = []
+
+    return {
+        "voice_script": voice_script,
+        "market_summary": market_summary,
+        "portfolio_digest": portfolio_digest,
+    }
+
+
+@router.get("/recap")
+async def get_market_and_portfolio_recap():
+    """
+    Generates a Jarvis-style voice recap of overnight market moves and portfolio impacts,
+    voiced in Mimir's authentic Scottish persona.
+    """
+    recap_data = await asyncio.to_thread(_build_voice_recap_payload)
+    voice_script = recap_data["voice_script"]
+    market_summary = recap_data["market_summary"]
+    portfolio_digest = recap_data["portfolio_digest"]
 
     # 5. Synthesize speech via voice service
     try:

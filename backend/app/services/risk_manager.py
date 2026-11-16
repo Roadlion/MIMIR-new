@@ -145,11 +145,17 @@ def is_circuit_breaker_active(conn=None) -> Tuple[bool, str]:
 
             # Dispatch emergency Discord alert if configured
             try:
-                from .discord_notifier import send_macro_alert
-                send_macro_alert(
+                from .discord_notifier import send_macro_shock_alert
+                send_macro_shock_alert(
+                    shock_type="CIRCUIT_BREAKER_TRIPPED",
                     title="🚨 MIMIR RISK SENTINEL: EMERGENCY CIRCUIT BREAKER TRIPPED",
-                    description=f"{reason}\n\n**All new orders are immediately blocked for the remainder of the trading session.**",
-                    color=0xFF0000
+                    headline=f"{reason}\n\nAll new orders are immediately blocked for the remainder of the trading session.",
+                    metrics={
+                        "Daily PnL": f"${total_daily_pnl:+,.2f}",
+                        "Daily PnL %": f"{daily_pnl_pct:.2f}%",
+                        "Account Equity": f"${equity:,.2f}",
+                    },
+                    severity="CRITICAL"
                 )
             except Exception:
                 pass

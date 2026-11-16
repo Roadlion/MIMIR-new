@@ -547,9 +547,11 @@ async def start_performance_and_learning_loop():
     """
     await asyncio.sleep(90)  # Stagger startup
     from ..analytics.performance_evaluator import evaluate_past_signals
+    from ..analytics.chain_validator import validate_and_recalibrate_chains
     from ..sentiment.supply_chain_mapper import mine_cooccurrence_chains
     
     last_mining_time = datetime.now()
+    last_validation_time = datetime.now() - timedelta(days=7)
     
     while True:
         try:
@@ -562,6 +564,12 @@ async def start_performance_and_learning_loop():
                 print("[BG_WORKER] Running nightly supply chain co-occurrence mining...")
                 await asyncio.to_thread(mine_cooccurrence_chains, 3)
                 last_mining_time = datetime.now()
+
+            # Weekly supply chain validation self-learning loop
+            if datetime.now() - last_validation_time >= timedelta(days=7):
+                print("[BG_WORKER] Running weekly supply chain validation & recalibration...")
+                await asyncio.to_thread(validate_and_recalibrate_chains)
+                last_validation_time = datetime.now()
                 
         except Exception as e:
             print(f"[BG_WORKER] Error in performance/learning loop: {e}")
@@ -573,10 +581,15 @@ async def start_paper_trading_loop():
     """3-minute async loop for alert-based auto paper trading and position exit monitoring (throttled to 10m off-market)."""
     await asyncio.sleep(20)  # Stagger startup
     from ..analytics.paper_trader import auto_execute_pending_alerts, process_paper_position_exits
+    from ..services.copilot_monitor import check_and_update_copilot_positions
     while True:
         try:
             await asyncio.to_thread(auto_execute_pending_alerts)
             await asyncio.to_thread(process_paper_position_exits)
+            try:
+                await asyncio.to_thread(check_and_update_copilot_positions)
+            except Exception as cp_err:
+                print(f"[BG_WORKER] Error in Co-Pilot monitor cycle: {cp_err}")
             await asyncio.to_thread(trim_process_memory)
         except Exception as e:
             print(f"[BG_WORKER] Error in paper trading loop: {e}")

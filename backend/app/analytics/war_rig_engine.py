@@ -58,7 +58,7 @@ except ImportError:
 settings = get_settings()
 logger = logging.getLogger(__name__)
 
-WAR_RIG_CONVICTION_THRESHOLD = 85.0
+WAR_RIG_CONVICTION_THRESHOLD = 78.0
 MINIMUM_RR_RATIO = 2.50
 
 
@@ -182,18 +182,32 @@ def calculate_ihmr(
         hist_moves = []
         for ed in past_dates:
             cur.execute(f"""
-                SELECT close
+                SELECT date, close
                 FROM {settings.mimir_schema}.v_mimir_daily_ohlcv
-                WHERE ticker = %s AND date >= %s - INTERVAL '3 days' AND date <= %s + INTERVAL '3 days'
+                WHERE ticker = %s AND date >= %s - INTERVAL '4 days' AND date <= %s + INTERVAL '4 days'
                 ORDER BY date ASC
-                LIMIT 3
+                LIMIT 6
             """, (clean_ticker, ed, ed))
             p_rows = cur.fetchall()
             if len(p_rows) >= 2:
-                c1 = float(p_rows[0][0])
-                c2 = float(p_rows[-1][0])
-                if c1 > 0:
+                ed_date = ed.date() if hasattr(ed, "date") else ed
+                before_rows = []
+                after_rows = []
+                for r in p_rows:
+                    r_date = r["date"] if isinstance(r, dict) else r[0]
+                    r_close = r["close"] if isinstance(r, dict) else r[1]
+                    if hasattr(r_date, "date"):
+                        r_date = r_date.date()
+                    if r_date <= ed_date:
+                        before_rows.append(float(r_close))
+                    else:
+                        after_rows.append(float(r_close))
+                if before_rows and after_rows and before_rows[-1] > 0:
+                    c1 = before_rows[-1]
+                    c2 = after_rows[0]
                     hist_moves.append(abs(c2 - c1) / c1 * 100.0)
+                elif not after_rows and len(before_rows) >= 2 and before_rows[0] > 0:
+                    hist_moves.append(abs(before_rows[-1] - before_rows[0]) / before_rows[0] * 100.0)
 
         if hist_moves:
             hist_move_pct = sum(hist_moves) / len(hist_moves)
@@ -208,12 +222,22 @@ def calculate_ihmr(
         svc = get_options_service()
         chain = svc.fetch_chain(clean_ticker)
         if chain and chain.calls and chain.puts and current_price > 0:
-            atm_call = min(chain.calls, key=lambda c: abs(c.strike - current_price))
-            atm_put = min(chain.puts, key=lambda p: abs(p.strike - current_price))
-            p_call = (atm_call.bid + atm_call.ask) / 2.0 if (atm_call.bid + atm_call.ask) > 0 else atm_call.last_price
-            p_put = (atm_put.bid + atm_put.ask) / 2.0 if (atm_put.bid + atm_put.ask) > 0 else atm_put.last_price
-            if p_call > 0 and p_put > 0:
-                implied_move_pct = ((p_call + p_put) / current_price) * 100.0
+            if isinstance(chain.calls, dict):
+                valid_exps = sorted([exp for exp in chain.calls.keys() if exp >= eval_date]) or sorted(chain.calls.keys())
+                target_exp = valid_exps[0] if valid_exps else None
+                call_list = chain.calls.get(target_exp, []) if target_exp is not None else []
+                put_list = chain.puts.get(target_exp, []) if (target_exp is not None and isinstance(chain.puts, dict)) else []
+            else:
+                call_list = list(chain.calls)
+                put_list = list(chain.puts)
+
+            if call_list and put_list:
+                atm_call = min(call_list, key=lambda c: abs(c.strike - current_price))
+                atm_put = min(put_list, key=lambda p: abs(p.strike - current_price))
+                p_call = (atm_call.bid + atm_call.ask) / 2.0 if (atm_call.bid + atm_call.ask) > 0 else (getattr(atm_call, "mid", 0.0) or getattr(atm_call, "last", 0.0) or getattr(atm_call, "last_price", 0.0))
+                p_put = (atm_put.bid + atm_put.ask) / 2.0 if (atm_put.bid + atm_put.ask) > 0 else (getattr(atm_put, "mid", 0.0) or getattr(atm_put, "last", 0.0) or getattr(atm_put, "last_price", 0.0))
+                if p_call > 0 and p_put > 0:
+                    implied_move_pct = ((p_call + p_put) / current_price) * 100.0
     except Exception:
         # Fallback to 14-day ATR proxy
         try:
@@ -659,10 +683,13 @@ class WarRigEngine:
             elif active_count == 1:
                 details["twin_turbo_synergy"] = False
                 # Standalone Overdrive Scaling:
-                # If a single chamber is firing with top-tier conviction, scale it up to 38.0 pts
-                # so that monster setups (like pre-earnings beats with +1,300% EPS) reach conviction threshold
+                # If a single chamber is firing with top-tier conviction, scale it up (up to 42.0 pts when >= 28)
+                # so monster single-catalyst setups reach conviction threshold cleanly
                 single_score = max(turbo_a_score, turbo_b_score, turbo_c_score)
-                total_cylinder_2 = min(38.0, single_score * 1.25)
+                if single_score >= 28.0:
+                    total_cylinder_2 = min(42.0, single_score * 1.30)
+                else:
+                    total_cylinder_2 = min(38.0, single_score * 1.25)
             else:
                 details["twin_turbo_synergy"] = False
                 total_cylinder_2 = 0.0

@@ -709,9 +709,11 @@
             const yearPercent = ((detailsData.price - detailsData.fifty_two_week_low) / (detailsData.fifty_two_week_high - detailsData.fifty_two_week_low)) * 100;
             document.getElementById("stat-52w-slider").style.left = `${Math.min(Math.max(yearPercent, 0), 100)}%`;
 
-            // Bullet Notable movements
-            document.getElementById("bullish-text").textContent = detailsData.bullish_view;
-            document.getElementById("bearish-text").textContent = detailsData.bearish_view;
+            // Bullet Notable movements (null-safe targeting Predictions tab elements)
+            const bullEl = document.getElementById("pred-bull-case") || document.getElementById("bullish-text");
+            const bearEl = document.getElementById("pred-bear-case") || document.getElementById("bearish-text");
+            if (bullEl) bullEl.textContent = detailsData.bullish_view || "No bullish view available.";
+            if (bearEl) bearEl.textContent = detailsData.bearish_view || "No bearish view available.";
 
             // Stories / developments list
             const storiesContainer = document.getElementById("stories-grid");
@@ -1464,6 +1466,8 @@
             if (data && data.dcf) {
                 document.getElementById("val-badge").textContent = data.dcf.valuation_status || "FAIRLY_VALUED";
                 document.getElementById("val-dcf").textContent = `$${data.dcf.dcf_intrinsic_value}`;
+                const predDcfEl = document.getElementById("pred-dcf-value");
+                if (predDcfEl) predDcfEl.textContent = `$${data.dcf.dcf_intrinsic_value}`;
                 const mosSign = data.dcf.margin_of_safety_pct >= 0 ? '+' : '';
                 document.getElementById("val-mos").textContent = `${mosSign}${data.dcf.margin_of_safety_pct}%`;
                 document.getElementById("val-comps").textContent = data.comps.relative_valuation || "FAIRLY ALIGNED";

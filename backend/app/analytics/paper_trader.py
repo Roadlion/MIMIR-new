@@ -256,24 +256,7 @@ def init_paper_trading_db(force: bool = False):
             ADD COLUMN IF NOT EXISTS active_strategies JSONB DEFAULT '["war_rig"]'::jsonb;
         """)
 
-        # Upgrade default 3.0/6.0 parameters to ATR-optimized 4.5/8.0
-        cur.execute(f"""
-            UPDATE {schema}.mimir_paper_trading_config
-            SET stop_loss_pct = 4.5, take_profit_pct = 8.0
-            WHERE stop_loss_pct = 3.0 AND take_profit_pct = 6.0;
-        """)
-
-        # Upgrade legacy 5-position limit to institutional 15-position portfolio, max 2 per sector
-        cur.execute(f"""
-            UPDATE {schema}.mimir_paper_trading_config
-            SET max_open_positions = 15,
-                max_positions_per_sector = 2,
-                max_sector_exposure_pct = COALESCE(max_sector_exposure_pct, 25.0),
-                min_conviction_score = 0.75
-            WHERE max_positions_per_sector IS NULL OR max_positions_per_sector > 2;
-        """)
-
-        # Seed default row if empty
+        # Seed default row if empty (do not overwrite user-configured settings on restart)
         cur.execute(f"SELECT COUNT(*) FROM {schema}.mimir_paper_trading_config")
         if cur.fetchone()[0] == 0:
             cur.execute(f"""
@@ -357,6 +340,8 @@ def get_paper_config() -> Dict[str, Any]:
                    COALESCE(min_conviction_score, 0.85) as min_conviction_score,
                    COALESCE(risk_per_trade_pct, 1.0) as risk_per_trade_pct,
                    COALESCE(max_position_equity_pct, 10.0) as max_position_equity_pct,
+                   COALESCE(max_adv_pct, 1.0) as max_adv_pct,
+                   COALESCE(active_strategies, '["war_rig"]'::jsonb) as active_strategies,
                    updated_at
             FROM {settings.mimir_schema}.mimir_paper_trading_config
             ORDER BY id ASC LIMIT 1
@@ -439,6 +424,9 @@ def update_paper_config(updates: Dict[str, Any]) -> Dict[str, Any]:
                 max_positions_per_sector = COALESCE(%s, max_positions_per_sector),
                 max_sector_exposure_pct = COALESCE(%s, max_sector_exposure_pct),
                 min_conviction_score = COALESCE(%s, min_conviction_score),
+                risk_per_trade_pct = COALESCE(%s, risk_per_trade_pct),
+                max_position_equity_pct = COALESCE(%s, max_position_equity_pct),
+                max_adv_pct = COALESCE(%s, max_adv_pct),
                 updated_at = NOW()
             WHERE id = (SELECT id FROM {schema}.mimir_paper_trading_config ORDER BY id ASC LIMIT 1)
         """, (
@@ -459,7 +447,10 @@ def update_paper_config(updates: Dict[str, Any]) -> Dict[str, Any]:
             updates.get("max_open_positions"),
             updates.get("max_positions_per_sector"),
             updates.get("max_sector_exposure_pct"),
-            updates.get("min_conviction_score")
+            updates.get("min_conviction_score"),
+            updates.get("risk_per_trade_pct"),
+            updates.get("max_position_equity_pct"),
+            updates.get("max_adv_pct")
         ))
         conn.commit()
         return get_paper_config()
@@ -729,8 +720,8 @@ def execute_single_paper_trade(
             # 1. Total Account Equity
             account_equity = float(config.get("initial_capital", 100000.0))
             try:
-                acc_sum = get_mt5_account_summary()
-                if acc_sum.get("connected") and acc_sum.get("equity", 0) > 1000.0:
+                acc_sum = get_terminal_and_account_status()
+                if acc_sum.get("connected") and float(acc_sum.get("equity", 0) or 0) > 1000.0:
                     account_equity = float(acc_sum["equity"])
             except Exception:
                 pass
@@ -750,26 +741,40 @@ def execute_single_paper_trade(
             trade_alloc = min(trade_alloc, account_equity * max_equity_pct)
 
             # 5. ADV Liquidity Cap (default 1.0% of 20-day Average Daily Dollar Volume)
+            max_adv_frac = float(config.get("max_adv_pct", 1.0)) / 100.0
             try:
                 cur.execute(f"""
-                    SELECT AVG(close * volume) as adv
-                    FROM {settings.mimir_schema}.v_mimir_daily_ohlcv
-                    WHERE ticker = %s
-                    ORDER BY date DESC
-                    LIMIT 20
+                    SELECT AVG(sub.close * sub.volume) AS adv
+                    FROM (
+                        SELECT close, volume
+                        FROM {settings.mimir_schema}.v_mimir_daily_ohlcv
+                        WHERE ticker = %s
+                        ORDER BY date DESC
+                        LIMIT 20
+                    ) sub
                 """, (ticker.strip().upper(),))
                 adv_row = cur.fetchone()
                 if adv_row:
-                    adv_val = float(adv_row["adv"] if isinstance(adv_row, dict) else adv_row[0] or 0.0)
+                    adv_val = float((adv_row["adv"] if isinstance(adv_row, dict) else adv_row[0]) or 0.0)
                     if adv_val > 0:
-                        max_adv_usd = adv_val * 0.01
+                        max_adv_usd = adv_val * max_adv_frac
                         trade_alloc = min(trade_alloc, max(max_adv_usd, 500.0))
             except Exception:
-                pass
+                try:
+                    conn.rollback()
+                except Exception:
+                    pass
 
             trade_alloc = max(200.0, round(trade_alloc, 2))
 
         magic = int(config.get("mt5_magic", MIMIR_MAGIC))
+
+        # Look up original entry price before closing if this is an exit
+        orig_entry_price = 0.0
+        if is_exit:
+            matched_pos = next((p for p in open_positions if p.get("ticker", "").upper() == ticker), None)
+            if matched_pos:
+                orig_entry_price = float(matched_pos.get("avg_entry_price", 0.0) or 0.0)
 
         # Order placement
         if is_exit:
@@ -798,13 +803,14 @@ def execute_single_paper_trade(
             schema = settings.mimir_schema
             exit_reason = (catalyst_type or 'ALERT_EXIT') if is_exit else 'ALERT_EXECUTION'
             realized_pnl = float(order_res.get("profit", 0.0)) if is_exit else None
+            logged_entry_price = orig_entry_price if (is_exit and orig_entry_price > 0) else exec_price
 
             # Insert into paper trade log
             cur.execute(f"""
                 INSERT INTO {schema}.mimir_paper_trade_log
                 (signal_id, ticker, action, entry_price, exit_price, quantity, entry_time, exit_time, exit_reason, realized_pnl, notes, mt5_ticket)
                 VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
-            """, (signal_id, ticker, signal_type, exec_price, exec_price if is_exit else None, exec_vol, now_local, now_local if is_exit else None, exit_reason, realized_pnl, reason, mt5_ticket))
+            """, (signal_id, ticker, signal_type, logged_entry_price, exec_price if is_exit else None, exec_vol, now_local, now_local if is_exit else None, exit_reason, realized_pnl, reason, mt5_ticket))
 
             # Insert into paper portfolio
             cur.execute(f"""
@@ -830,7 +836,7 @@ def execute_single_paper_trade(
                         ticker=ticker,
                         ticket=mt5_ticket,
                         exit_reason=exit_reason,
-                        entry_price=exec_price,
+                        entry_price=logged_entry_price,
                         exit_price=exec_price,
                         volume=exec_vol,
                         realized_pnl=realized_pnl,
@@ -1186,6 +1192,31 @@ def process_paper_position_exits() -> Dict[str, Any]:
                     tier_label = f"Tier 1 Breakeven Lock (+{t1_trigger:.1f}% trigger)"
                     locked_pct = 0.5
 
+                # Behavioral Exit Tightening: Retail herd arrival or fading narrative
+                if is_buy and gain_pct > 2.0:
+                    behavioral_flag = False
+                    behavior_reason = ""
+                    try:
+                        if check_herd_arrival(ticker, conn=conn):
+                            behavioral_flag = True
+                            behavior_reason = "Retail Herd Arrival"
+                    except Exception:
+                        pass
+                    if not behavioral_flag:
+                        try:
+                            from .narrative_tracker import is_narrative_fading
+                            if is_narrative_fading(ticker, conn=conn):
+                                behavioral_flag = True
+                                behavior_reason = "Fading Narrative"
+                        except Exception:
+                            pass
+                    if behavioral_flag:
+                        tight_sl = round(max(entry_price * 1.005, curr_price - (1.0 * atr_dollar)), 2)
+                        if target_sl is None or tight_sl > target_sl:
+                            target_sl = tight_sl
+                            locked_pct = round(((target_sl - entry_price) / entry_price) * 100.0, 2)
+                            tier_label = f"Behavioral Tightening ({behavior_reason})"
+
                 if target_sl is not None:
                     # Defensive quote validation: never place stop on the wrong side of current quote
                     if is_buy and target_sl >= curr_price:
@@ -1532,8 +1563,9 @@ def edit_paper_order_history(log_id: int, ticker: str, action: str, entry_price:
         realized_pnl = None
         realized_pnl_pct = None
         if exit_price is not None and exit_price > 0 and entry_price > 0:
-            realized_pnl = quantity * (exit_price - entry_price) if action.upper() in ("BUY", "LONG") else quantity * (entry_price - exit_price)
-            realized_pnl_pct = ((exit_price - entry_price) / entry_price * 100.0)
+            is_long_action = action.upper() in ("BUY", "LONG")
+            realized_pnl = quantity * (exit_price - entry_price) if is_long_action else quantity * (entry_price - exit_price)
+            realized_pnl_pct = ((exit_price - entry_price) / entry_price * 100.0) if is_long_action else ((entry_price - exit_price) / entry_price * 100.0)
 
         cur.execute(f"""
             UPDATE {schema}.mimir_paper_trade_log

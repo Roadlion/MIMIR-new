@@ -45,13 +45,15 @@ class BongScalperStrategy(StaticStrategy):
     def tick(self, price: float, features: dict) -> list:
         # Live tick execution state machine
         actions = []
-        rsi = features.get("rsi", 50.0)
-        z = features.get("zscore", 0.0)
-        if self._pos == 0.0 and rsi < 30:
+        rsi = float(features.get("rsi_14", features.get("rsi", 50.0)))
+        fast_ema = features.get("fast_ema")
+        slow_ema = features.get("slow_ema")
+        ema_bullish = (fast_ema > slow_ema) if (fast_ema is not None and slow_ema is not None) else True
+        if self._pos == 0.0 and rsi < 30 and ema_bullish:
             self._pos = 1.0
             self._state = "LONG"
             actions.append("OPEN_LONG")
-        elif self._pos > 0.0 and rsi > 70:
+        elif self._pos > 0.0 and (rsi > 70 or (fast_ema is not None and slow_ema is not None and fast_ema < slow_ema)):
             self._pos = 0.0
             self._state = "FLAT"
             actions.append("CLOSE_LONG")

@@ -85,9 +85,12 @@ def fetch_rss(url: str, source_type: str) -> List[Dict]:
         
         # Try XML standard parser first
         try:
-            # Preprocess XML to replace common problematic entities
-            clean_xml = content_str.replace("&nbsp;", " ").replace("&", "&amp;")
-            clean_xml = clean_xml.replace("&amp;amp;", "&amp;") # Fix double encoding if it happened
+            # Preprocess XML without double-escaping valid XML entities
+            clean_xml = re.sub(
+                r'&(?!(?:amp|lt|gt|quot|apos|#\d+|#x[0-9a-fA-F]+);)',
+                '&amp;',
+                content_str.replace("&nbsp;", " "),
+            )
             
             root = ET.fromstring(clean_xml.encode('utf-8'))
             items = []
@@ -178,7 +181,7 @@ def fetch_weather_api() -> List[Dict]:
         return []
 
 
-def scrape_niche_articles(sample_size: int = 30) -> List[Dict]:
+def scrape_niche_articles(sample_size: int = 30, allow_mock: bool = False) -> List[Dict]:
     """
     Scrape articles from niche market RSS feeds and weather API.
     Uses ThreadPoolExecutor to scrape feeds concurrently.
@@ -212,8 +215,8 @@ def scrape_niche_articles(sample_size: int = 30) -> List[Dict]:
             item["source_url"] = "https://api.weather.gov/alerts/active"
             articles.append(item)
 
-    # Fallback to MOCK_FEEDS if absolutely nothing was fetched (e.g. offline)
-    if not articles:
+    # Fallback to MOCK_FEEDS ONLY when explicitly requested (disabled in production to avoid fake articles)
+    if not articles and allow_mock:
         logger.info("No live niche articles scraped. Loading mock feeds fallback.")
         for src in sources:
             mock_list = MOCK_FEEDS.get(src["type"], [])

@@ -448,6 +448,7 @@
                             <tr class="border-b border-[#1A2A30] text-xs font-mono text-[#4A6A70] bg-[#0c1417]">
                                 <th class="px-5 py-3">Ticket</th>
                                 <th class="px-5 py-3">Ticker</th>
+                                <th class="px-5 py-3">Strategy</th>
                                 <th class="px-5 py-3">Sector</th>
                                 <th class="px-5 py-3">Type</th>
                                 <th class="px-5 py-3">Lots / Qty</th>
@@ -1927,6 +1928,7 @@
             tr.className = "border-b border-[#1A2A30]/50 hover:bg-[#1f333b]/30 transition-colors";
             tr.innerHTML = `
                 <td class="px-5 py-3 font-bold text-[#00A6B2]">${tx.ticker}</td>
+                <td class="px-5 py-3 text-xs font-mono text-[#8BA4A8]">${tx.strategy_name || tx.source || 'MANUAL'}</td>
                 <td class="px-5 py-3">
                     <span class="px-2 py-0.5 rounded text-xs font-bold ${typeColor}">${typeStr}</span>
                 </td>

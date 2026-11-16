@@ -1,5 +1,7 @@
 # backend/app/database.py
+import threading
 import psycopg2
+from psycopg2 import extensions as pg_extensions
 from psycopg2.extras import RealDictCursor
 from psycopg2.pool import ThreadedConnectionPool
 from .config import get_settings
@@ -8,6 +10,7 @@ settings = get_settings()
 
 _pool = None
 _dict_pool = None
+_pool_lock = threading.Lock()
 
 
 class _PoolProxy:
@@ -49,6 +52,11 @@ class _PoolProxy:
         if conn is not None and pool is not None:
             try:
                 if not conn.closed:
+                    try:
+                        if conn.get_transaction_status() != pg_extensions.TRANSACTION_STATUS_IDLE:
+                            conn.rollback()
+                    except Exception:
+                        pass
                     pool.putconn(conn)
                 else:
                     pool.putconn(conn, close=True)
@@ -62,35 +70,39 @@ class _PoolProxy:
 def _get_pool():
     global _pool
     if _pool is None:
-        _pool = ThreadedConnectionPool(
-            minconn=2,
-            maxconn=10,
-            host=settings.db_host,
-            port=settings.db_port,
-            dbname=settings.db_name,
-            user=settings.db_user,
-            password=settings.db_password,
-            connect_timeout=3,
-            options="-c zero_damaged_pages=on -c statement_timeout=15000 -c lock_timeout=5000",
-        )
+        with _pool_lock:
+            if _pool is None:
+                _pool = ThreadedConnectionPool(
+                    minconn=2,
+                    maxconn=10,
+                    host=settings.db_host,
+                    port=settings.db_port,
+                    dbname=settings.db_name,
+                    user=settings.db_user,
+                    password=settings.db_password,
+                    connect_timeout=3,
+                    options="-c statement_timeout=30000 -c lock_timeout=5000",
+                )
     return _pool
 
 
 def _get_dict_pool():
     global _dict_pool
     if _dict_pool is None:
-        _dict_pool = ThreadedConnectionPool(
-            minconn=2,
-            maxconn=10,
-            host=settings.db_host,
-            port=settings.db_port,
-            dbname=settings.db_name,
-            user=settings.db_user,
-            password=settings.db_password,
-            connect_timeout=3,
-            cursor_factory=RealDictCursor,
-            options="-c zero_damaged_pages=on -c statement_timeout=15000 -c lock_timeout=5000",
-        )
+        with _pool_lock:
+            if _dict_pool is None:
+                _dict_pool = ThreadedConnectionPool(
+                    minconn=2,
+                    maxconn=10,
+                    host=settings.db_host,
+                    port=settings.db_port,
+                    dbname=settings.db_name,
+                    user=settings.db_user,
+                    password=settings.db_password,
+                    connect_timeout=3,
+                    cursor_factory=RealDictCursor,
+                    options="-c statement_timeout=30000 -c lock_timeout=5000",
+                )
     return _dict_pool
 
 

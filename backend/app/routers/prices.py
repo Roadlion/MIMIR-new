@@ -653,7 +653,7 @@ def get_ticker_changes(tickers: Optional[str] = Query(None)):
 def get_candles(
     ticker: str,
     interval: str = Query("1h", pattern="^(1m|5m|15m|30m|1h|4h|1d)$"),
-    days: int = Query(7, ge=1, le=365)
+    days: int = Query(7, ge=1, le=3650)
 ):
     """
     Get aggregated candlestick (OHLCV) data for a given ticker and time interval.
@@ -2206,7 +2206,7 @@ def get_earnings_history(ticker: str):
     """
     quarters = []
     try:
-        session = _get_yf_session()
+        session = _get_tls_session()
         ticker_obj = yf.Ticker(ticker, session=session)
         
         # Try to get earnings dates and history
@@ -2274,6 +2274,7 @@ def get_ticker_fundamentals(ticker: str):
     return {"ticker": ticker_clean, "fundamentals": fund}
 
 @router.get("/valuation/{ticker}")
+@router.get("/prices/valuation/{ticker}")
 def get_ticker_valuation(ticker: str):
     """Trigger or retrieve real-time DCF, Comps, and LBO evaluation metrics for individual ticker pages."""
     ticker_clean = ticker.strip().upper()

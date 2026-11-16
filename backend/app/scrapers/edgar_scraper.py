@@ -72,10 +72,14 @@ _seen_accessions_max = 500  # prevent unbounded growth
 
 
 def _extract_item_numbers(title: str, summary: str) -> List[str]:
-    """Extract 8-K item numbers from title or summary text."""
+    """Extract 8-K item numbers from title or summary text without matching file sizes like '8.01 KB'."""
     combined = f"{title} {summary}"
-    # Match patterns like "Item 1.01", "Items 1.01, 8.01", "1.01 Material..."
-    found = re.findall(r'\b(\d+\.\d+)\b', combined)
+    found = re.findall(r'(?:items?\s+)(\d+\.\d+)', combined, flags=re.IGNORECASE)
+    if not found:
+        known_items = set(HIGH_SIGNAL_ITEMS.keys()) | set(MEDIUM_SIGNAL_ITEMS.keys())
+        for cand in re.findall(r'\b(\d+\.\d+)\b(?!\s*(?:kb|mb|gb|%|x)\b)', combined, flags=re.IGNORECASE):
+            if cand in known_items:
+                found.append(cand)
     return list(set(found))
 
 

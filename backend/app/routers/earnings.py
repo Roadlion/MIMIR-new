@@ -30,7 +30,7 @@ logger = logging.getLogger(__name__)
 
 
 @router.get("/upcoming")
-async def upcoming_earnings(days: int = Query(default=14, ge=1, le=60)):
+def upcoming_earnings(days: int = Query(default=14, ge=1, le=60)):
     """
     Returns all tracked tickers with earnings scheduled in the next N days.
     Sorted by earnings_date ascending.
@@ -49,7 +49,7 @@ async def upcoming_earnings(days: int = Query(default=14, ge=1, le=60)):
 
 
 @router.get("/ticker/{ticker}")
-async def ticker_earnings_info(ticker: str):
+def ticker_earnings_info(ticker: str):
     """
     Returns earnings window status and narrative phase for a single ticker.
     Useful for the Oracle to answer "is {ticker} reporting soon?"
@@ -78,7 +78,7 @@ async def ticker_earnings_info(ticker: str):
 
 
 @router.post("/refresh")
-async def refresh_calendar():
+def refresh_calendar():
     """
     Manually triggers an earnings calendar refresh for all tracked tickers.
     Normally runs automatically every 24h via background_worker.
@@ -113,7 +113,7 @@ async def refresh_calendar():
 
 
 @router.get("/fading")
-async def fading_positions():
+def fading_positions():
     """
     Returns open BUY positions where the narrative is FADING.
     Useful for timing exits on positions before retail also exits.
@@ -131,7 +131,7 @@ async def fading_positions():
 
 
 @router.get("/surges")
-async def active_surges(days: int = Query(default=3, ge=1, le=7)):
+def active_surges(days: int = Query(default=3, ge=1, le=7)):
     """
     Returns recent social volume surge events.
     Shows tickers where retail FOMO wave is building but price hasn't moved yet.

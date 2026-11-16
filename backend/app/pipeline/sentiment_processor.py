@@ -167,71 +167,6 @@ def process_single_article(article_id: int, title: str, summary: str) -> int:
         conn.commit()
         inserted = cur.rowcount
 
-        # --- Compute & Insert Supply Chain Spillover Impacts ---
-        spillovers = []
-        try:
-            spillover_engine = _get_spillover_engine()
-            spillover_tuples = spillover_engine.run(
-                article_id=article_id,
-                direct_impacts=assets,
-                published_ts=now_ts
-            )
-            if spillover_tuples:
-                execute_values(cur, sql, spillover_tuples)
-                conn.commit()
-                spillovers = spillover_tuples
-        except Exception as sp_err:
-            print(f"  [Thread] [Warning] Spillover engine error for article {article_id}: {sp_err}")
-
-        # --- Trigger Real-Time Catalyst Alert Evaluation & LLM Supply Chain Discovery ---
-        for imp in impacts:
-            score = imp[6]
-            conf = imp[7]
-            reasoning = imp[10]
-            ticker_val = imp[11]
-            policy_sig = imp[12]
-
-            if ticker_val:
-                # 1. Real-time catalyst alert evaluation
-                try:
-                    from backend.app.analytics.catalyst_engine import eval_realtime_article_catalyst
-                    eval_realtime_article_catalyst(
-                        ticker=ticker_val,
-                        sentiment_score=score,
-                        confidence=conf,
-                        headline=title,
-                        reasoning=reasoning,
-                        policy_signal=policy_sig,
-                        is_spillover=False,
-                        conn=conn
-                    )
-                except Exception as cat_err:
-                    print(f"  [Thread] [Warning] Catalyst alert trigger error for {ticker_val}: {cat_err}")
-
-        # --- Trigger Supply Chain Spillover Catalyst Alerts ---
-        for sp in spillovers:
-            sp_score = sp[6]
-            sp_conf = sp[7]
-            sp_reason = sp[10]
-            sp_ticker = sp[11]
-            sp_source = sp[15]
-            if sp_ticker and abs(sp_score) >= 0.40 and sp_conf >= 0.60:
-                try:
-                    from backend.app.analytics.catalyst_engine import eval_realtime_article_catalyst
-                    eval_realtime_article_catalyst(
-                        ticker=sp_ticker,
-                        sentiment_score=sp_score,
-                        confidence=sp_conf,
-                        headline=f"[Supply Chain Spillover from {sp_source}] {title}",
-                        reasoning=sp_reason,
-                        policy_signal=None,
-                        is_spillover=True,
-                        spillover_source_asset=sp_source,
-                        conn=conn
-                    )
-                except Exception as cat_err:
-                    print(f"  [Thread] [Warning] Spillover catalyst alert error for {sp_ticker}: {cat_err}")
-
         # --- LLM supply chain discovery for high-impact headlines (|score| >= 0.7) ---
         for imp in impacts:
             score = imp[6]
@@ -338,16 +273,21 @@ def process_single_article(article_id: int, title: str, summary: str) -> int:
             # Thematic spillover
             detector = _get_thematic_detector()
             thematic_spills = detector.compute_spillovers(
-                article_id, asset_dicts, title, summary or "",
+                article_id, asset_dicts, title, summary or "", published_ts=now_ts
             )
 
-            # Merge and insert
+            # Merge and insert inside a SAVEPOINT so any insert failure cannot abort the batch transaction
             all_spills = graph_spills + thematic_spills
             if all_spills:
+                cur.execute("SAVEPOINT sp_spillover")
                 execute_values(cur, sql, all_spills)
-                conn.commit()
                 spillover_inserted = cur.rowcount
+                cur.execute("RELEASE SAVEPOINT sp_spillover")
         except Exception as spill_err:
+            try:
+                cur.execute("ROLLBACK TO SAVEPOINT sp_spillover")
+            except Exception:
+                pass
             print(f"  [Thread] [Warning] Spillover skipped for article {article_id}: {spill_err}")
 
         # --- Mark article as 'scored' ---
@@ -473,55 +413,19 @@ def process_article_batch(batch_articles: List[tuple]) -> int:
             inserted = cur.rowcount
             total_impacts_inserted += inserted
 
-            # --- Compute & Insert Supply Chain Spillover Impacts (Batch path) ---
-            spillovers = []
-            try:
-                spillover_engine = _get_spillover_engine()
-                spillover_tuples = spillover_engine.run(
-                    article_id=aid,
-                    direct_impacts=assets,
-                    published_ts=now_ts
-                )
-                if spillover_tuples:
-                    execute_values(cur, sql, spillover_tuples)
-                    conn.commit()
-                    spillovers = spillover_tuples
-                    total_impacts_inserted += len(spillover_tuples)
-            except Exception as sp_err:
-                print(f"  [Batch] [Warning] Spillover engine error for article {aid}: {sp_err}")
-
-            # Trigger real-time catalyst alerts + LLM supply chain discovery (batch path)
+            # Trigger LLM supply chain discovery & macro policy tracking (batch path)
             for imp in impacts:
                 score = imp[6]
                 conf = imp[7]
-                reasoning = imp[10]
                 ticker_val = imp[11]
                 policy_sig = imp[12]
 
-                if ticker_val:
-                    # Real-time catalyst alert evaluation (was missing from batch path)
+                if ticker_val and abs(score) >= 0.75:
                     try:
-                        from backend.app.analytics.catalyst_engine import eval_realtime_article_catalyst
-                        eval_realtime_article_catalyst(
-                            ticker=ticker_val,
-                            sentiment_score=score,
-                            confidence=conf,
-                            headline=title,
-                            reasoning=reasoning,
-                            policy_signal=policy_sig,
-                            is_spillover=False,
-                            conn=conn
-                        )
-                    except Exception as cat_err:
-                        print(f"  [Batch] [Warning] Catalyst alert trigger error for {ticker_val}: {cat_err}")
-
-                    # LLM supply chain discovery for high-impact articles
-                    if abs(score) >= 0.75:
-                        try:
-                            from backend.app.sentiment.supply_chain_mapper import discover_llm_supply_chain
-                            discover_llm_supply_chain(title, summary or "", ticker_val, score, conn=conn)
-                        except Exception as llm_err:
-                            print(f"  [Batch] [Warning] LLM supply chain discovery error for {ticker_val}: {llm_err}")
+                        from backend.app.sentiment.supply_chain_mapper import discover_llm_supply_chain
+                        discover_llm_supply_chain(title, summary or "", ticker_val, score, conn=conn)
+                    except Exception as llm_err:
+                        print(f"  [Batch] [Warning] LLM supply chain discovery error for {ticker_val}: {llm_err}")
 
                 # Track Central Bank policy signals
                 asset_name_lower = imp[1].lower() if imp[1] else ""
@@ -539,7 +443,40 @@ def process_article_batch(batch_articles: List[tuple]) -> int:
                     except Exception as macro_err:
                         print(f"  [Batch] [Warning] Macro tracker upsert error: {macro_err}")
 
-            # Compute spillover impacts
+            # Breaking Global Market-Moving Event Alert (ported to batch path)
+            try:
+                title_lower = (title or "").lower()
+                max_imp = max(impacts, key=lambda x: abs(x[6])) if impacts else None
+                max_score = max_imp[6] if max_imp else 0.0
+                max_conf = max_imp[7] if max_imp else 0.0
+                affected = [imp[11] for imp in impacts if imp[11]]
+                critical_keywords = ["war", "strike", "missile", "invade", "sanction", "emergency", "default", "coup", "bailout", "fomc emergency"]
+                is_extreme = abs(max_score) >= 0.85 and max_conf >= 0.80
+                is_crisis = any(w in title_lower for w in critical_keywords) and abs(max_score) >= 0.50
+                if is_extreme or is_crisis:
+                    alert_key = affected[0] if affected else title_lower[:40]
+                    now_utc = datetime.now(timezone.utc)
+                    last_alerted = _RECENT_BREAKING_ALERTS.get(alert_key)
+                    if not last_alerted or (now_utc - last_alerted) >= timedelta(hours=4):
+                        from backend.app.services.discord_notifier import send_global_breaking_alert
+                        cat_label = (
+                            "GEOPOLITICS / WAR" if any(w in title_lower for w in ["war", "conflict", "sanction", "military", "strike", "missile"])
+                            else "CENTRAL BANK / MACRO" if any(w in title_lower for w in ["fed", "cpi", "inflation", "yield", "rate", "fomc"])
+                            else "CRITICAL MARKET IMPULSE"
+                        )
+                        if send_global_breaking_alert(
+                            event_category=cat_label,
+                            headline=title,
+                            summary=summary or "",
+                            source=impacts[0][1] if impacts else "MIMIR Feed",
+                            sentiment_score=max_score,
+                            affected_assets=affected,
+                        ):
+                            _RECENT_BREAKING_ALERTS[alert_key] = now_utc
+            except Exception as break_err:
+                print(f"  [Batch] [Warning] Global breaking alert error: {break_err}")
+
+            # Compute unified spillover impacts (graph-based + thematic) inside SAVEPOINT
             try:
                 asset_dicts = [{
                     "asset_name": imp[1],
@@ -556,17 +493,23 @@ def process_article_batch(batch_articles: List[tuple]) -> int:
                 graph_spills = engine.run(aid, asset_dicts, published_ts=now_ts)
 
                 detector = _get_thematic_detector()
-                thematic_spills = detector.compute_spillovers(aid, asset_dicts, title, summary or "")
+                thematic_spills = detector.compute_spillovers(aid, asset_dicts, title, summary or "", published_ts=now_ts)
 
                 all_spills = graph_spills + thematic_spills
                 if all_spills:
+                    cur.execute("SAVEPOINT sp_spillover")
                     execute_values(cur, sql, all_spills)
-                    total_impacts_inserted += cur.rowcount
+                    total_impacts_inserted += max(0, cur.rowcount)
+                    cur.execute("RELEASE SAVEPOINT sp_spillover")
             except Exception as spill_err:
-                print(f"  [Thread] [Warning] Spillover skipped for article {aid}: {spill_err}")
+                try:
+                    cur.execute("ROLLBACK TO SAVEPOINT sp_spillover")
+                except Exception:
+                    pass
+                print(f"  [Batch] [Warning] Spillover skipped for article {aid}: {spill_err}")
 
-            cur.execute("""
-                UPDATE yggdrasil.mimir_raw_articles
+            cur.execute(f"""
+                UPDATE {settings.mimir_schema}.mimir_raw_articles
                 SET scoring_status = 'scored'
                 WHERE id = %s
             """, (aid,))
@@ -666,19 +609,22 @@ def process_unscored_articles(batch_size: int = 50, max_workers: int = 4) -> int
 
     print(f"[MIMIR] Total impacts inserted: {total_inserted}")
     
-    # Run asset category clean up queries
-    if total_inserted > 0:
+    # Run asset category clean up queries scoped ONLY to the newly processed batch
+    if total_inserted > 0 and clean_articles:
         try:
+            processed_article_ids = [a[0] for a in clean_articles]
             conn_cleanup = get_db_connection()
             cur_cleanup = conn_cleanup.cursor()
-            print("[MIMIR] Executing asset category replacements (SECTOR -> EQUITY)...")
-            cur_cleanup.execute("""
-                UPDATE yggdrasil.mimir_sentiment_impacts
+            schema = settings.mimir_schema
+            print(f"[MIMIR] Executing scoped asset category cleanup on {len(processed_article_ids)} newly scored articles...")
+            cur_cleanup.execute(f"""
+                UPDATE {schema}.mimir_sentiment_impacts
                 SET asset_category = REPLACE(asset_category, 'SECTOR', 'EQUITY')
-                WHERE asset_category LIKE '%SECTOR%';
-                
-                -- Standardize equity sub_categories to 11 standard GICS sectors
-                UPDATE yggdrasil.mimir_sentiment_impacts
+                WHERE article_id = ANY(%s)
+                  AND asset_category LIKE '%%SECTOR%%';
+            """, (processed_article_ids,))
+            cur_cleanup.execute(f"""
+                UPDATE {schema}.mimir_sentiment_impacts
                 SET asset_sub_category = 
                     CASE 
                         WHEN asset_sub_category IN ('FINANCIALS', 'FINANCIAL') THEN 'FINANCIAL_SERVICES'
@@ -689,8 +635,9 @@ def process_unscored_articles(batch_size: int = 50, max_workers: int = 4) -> int
                         WHEN asset_sub_category IS NULL OR asset_sub_category = 'CORPORATE' THEN 'TECHNOLOGY'
                         ELSE UPPER(TRIM(asset_sub_category))
                     END
-                WHERE asset_category = 'EQUITY';
-            """)
+                WHERE article_id = ANY(%s)
+                  AND asset_category = 'EQUITY';
+            """, (processed_article_ids,))
             conn_cleanup.commit()
             cur_cleanup.close()
             conn_cleanup.close()

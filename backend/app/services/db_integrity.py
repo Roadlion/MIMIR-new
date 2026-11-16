@@ -25,7 +25,7 @@ CORE_TABLES = [
 ]
 
 
-def _get_raw_connection(autocommit=True, options="-c zero_damaged_pages=on"):
+def _get_raw_connection(autocommit=True, options=""):
     """Creates a raw standalone connection to pantheon_db."""
     conn = psycopg2.connect(
         host=settings.db_host,
@@ -44,7 +44,7 @@ def _get_raw_connection(autocommit=True, options="-c zero_damaged_pages=on"):
 def sync_database_buffers(timeout_seconds: int = 3) -> bool:
     """Executes a CHECKPOINT to flush all dirty shared memory buffers to disk with strict timeout."""
     try:
-        conn = _get_raw_connection(autocommit=True, options=f"-c zero_damaged_pages=on -c statement_timeout={timeout_seconds * 1000}")
+        conn = _get_raw_connection(autocommit=True, options=f"-c statement_timeout={timeout_seconds * 1000}")
         cur = conn.cursor()
         cur.execute("CHECKPOINT;")
         cur.close()
@@ -58,12 +58,11 @@ def sync_database_buffers(timeout_seconds: int = 3) -> bool:
 
 def repair_table(table_name: str, schema: str = "yggdrasil") -> bool:
     """
-    Performs full table & index repair using zero_damaged_pages + VACUUM FULL + REINDEX.
-    Purges corrupted disk blocks while preserving all undamaged rows.
+    Performs full table & index repair using VACUUM FULL + REINDEX.
     """
     logger.warning(f"[DB_INTEGRITY] Initiating automatic repair for table {schema}.{table_name}...")
     try:
-        conn = _get_raw_connection(autocommit=True, options="-c zero_damaged_pages=on")
+        conn = _get_raw_connection(autocommit=True, options="")
         cur = conn.cursor()
         
         # 1. Run VACUUM FULL to rewrite clean physical file on disk

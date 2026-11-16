@@ -365,6 +365,14 @@ def send_market_order(
             else:
                 final_sl_price = round(price * (1.0 + (sl_pct / 100.0)), digits)
 
+        if tp_price is not None and tp_price > 0:
+            final_tp_price = round(tp_price, digits)
+        elif tp_pct and tp_pct > 0:
+            if is_buy:
+                final_tp_price = round(price * (1.0 + (tp_pct / 100.0)), digits)
+            else:
+                final_tp_price = round(price * (1.0 - (tp_pct / 100.0)), digits)
+
         # Validate and adjust SL/TP distance against broker stop level and current spread
         min_stop_pts = sym_info.trade_stops_level or 1
         point = sym_info.point or (10 ** -digits)
@@ -434,8 +442,8 @@ def send_market_order(
                     "symbol": b_symbol,
                     "ticker": ticker,
                     "action": act_upper,
-                    "sl": sl_price,
-                    "tp": tp_price,
+                    "sl": final_sl_price,
+                    "tp": final_tp_price,
                     "comment": order_comment
                 }
             elif order_res.retcode == 10030:

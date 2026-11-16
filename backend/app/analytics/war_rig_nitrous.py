@@ -81,10 +81,41 @@ class NitrousBridgeInput:
         cat_type = str(signal.get("catalyst_type", "WAR_RIG_CONVERGENCE"))
         thesis = str(signal.get("investment_thesis", ""))
 
-        # Check for earnings date in details if available
+        # Check for earnings date in signal or nested cylinder details
         earn_date = None
         days_until = None
         eval_d = None
+        raw_earn = signal.get("earnings_date") or (
+            signal.get("cylinder_details", {})
+            .get("c2", {})
+            .get("pre_earnings", {})
+            .get("earnings_date")
+        )
+        if raw_earn:
+            if isinstance(raw_earn, date) and not isinstance(raw_earn, datetime):
+                earn_date = raw_earn
+            elif isinstance(raw_earn, datetime):
+                earn_date = raw_earn.date()
+            else:
+                try:
+                    earn_date = datetime.strptime(str(raw_earn)[:10], "%Y-%m-%d").date()
+                except Exception:
+                    pass
+
+        raw_days = signal.get("days_until_earnings")
+        if raw_days is None:
+            raw_days = (
+                signal.get("cylinder_details", {})
+                .get("c2", {})
+                .get("pre_earnings", {})
+                .get("days_until")
+            )
+        if raw_days is not None:
+            try:
+                days_until = int(raw_days)
+            except Exception:
+                pass
+
         if "evaluation_date" in signal and signal["evaluation_date"]:
             try:
                 eval_d = datetime.strptime(str(signal["evaluation_date"])[:10], "%Y-%m-%d").date()
@@ -1151,11 +1182,16 @@ def execute_paper_options_order(
     cur = conn.cursor()
     try:
         ticker = str(nitrous_dict.get("ticker", "")).strip().upper()
-        strategy = str(nitrous_dict.get("recommended_strategy", "BULL_CALL_SPREAD"))
-        exp_date_str = str(nitrous_dict.get("expiration_date", ""))
+        strategy = str(
+            nitrous_dict.get("recommended_strategy")
+            or nitrous_dict.get("mode")
+            or nitrous_dict.get("strategy_name")
+            or "BULL_CALL_SPREAD"
+        )
+        exp_date_str = str(nitrous_dict.get("expiration_date") or nitrous_dict.get("expiration") or "")
         dte = int(nitrous_dict.get("dte", 21))
         legs = nitrous_dict.get("legs", [])
-        net_amount = float(nitrous_dict.get("net_amount", 0.0))
+        net_amount = float(nitrous_dict.get("net_amount", nitrous_dict.get("net_debit_or_credit", 0.0)))
         max_profit = float(nitrous_dict.get("max_profit", 0.0))
         max_loss = float(nitrous_dict.get("max_loss", 0.0))
         breakeven = float(nitrous_dict.get("breakeven", 0.0))
@@ -1263,22 +1299,59 @@ def revalue_open_options_positions(conn = None) -> Dict[str, Any]:
 
             # 3. Mark-to-Market Valuation of spread
             legs_list = raw_legs if isinstance(raw_legs, list) else json.loads(raw_legs)
-            current_spread_val = net_prem
+            current_spread_val = abs(net_prem)
+            strat_upper = str(strategy).upper()
+            is_credit_strat = any(tag in strat_upper for tag in ("CREDIT", "IV_CRUSH", "BULL_PUT"))
 
-            if strategy == "BULL_CALL_SPREAD" and len(legs_list) >= 2:
-                long_leg = next((l for l in legs_list if "BUY" in str(l.get("action", "")).upper()), None)
-                short_leg = next((l for l in legs_list if "SELL" in str(l.get("action", "")).upper()), None)
-                if long_leg and short_leg:
-                    k_long = float(long_leg.get("strike", entry_price))
-                    k_short = float(short_leg.get("strike", entry_price * 1.1))
-                    spread_width = k_short - k_long
-                    intrinsic = max(0.0, min(spread_width, curr_underlying - k_long))
-                    time_weight = min(1.0, curr_dte / 21.0)
-                    expected_linear = net_prem + (intrinsic - net_prem) * (1.0 - (curr_dte / 25.0) ** 0.5) if curr_dte < 25 else net_prem + (curr_underlying - entry_price) * 0.35
-                    current_spread_val = max(0.0, min(spread_width, expected_linear))
+            def _is_buy_leg(leg: Dict[str, Any]) -> bool:
+                act = str(leg.get("action") or leg.get("direction") or "").upper()
+                return "BUY" in act or act == "LONG"
 
-            # Unrealized PnL = (Current Spread Val - Net Premium Paid) * 100 * contracts
-            unrealized_pnl = (current_spread_val - net_prem) * 100.0 * num_contracts
+            def _is_sell_leg(leg: Dict[str, Any]) -> bool:
+                act = str(leg.get("action") or leg.get("direction") or "").upper()
+                return "SELL" in act or act == "SHORT"
+
+            long_leg = next((l for l in legs_list if _is_buy_leg(l)), None)
+            short_leg = next((l for l in legs_list if _is_sell_leg(l)), None)
+            abs_net = abs(net_prem)
+
+            if "BULL_CALL" in strat_upper and len(legs_list) >= 2 and long_leg and short_leg:
+                k_long = float(long_leg.get("strike", entry_price))
+                k_short = float(short_leg.get("strike", entry_price * 1.1))
+                spread_width = max(0.01, k_short - k_long)
+                intrinsic = max(0.0, min(spread_width, curr_underlying - k_long))
+                expected_linear = abs_net + (intrinsic - abs_net) * (1.0 - (curr_dte / 25.0) ** 0.5) if curr_dte < 25 else abs_net + (curr_underlying - entry_price) * 0.35
+                current_spread_val = max(0.0, min(spread_width, expected_linear))
+            elif is_credit_strat and len(legs_list) >= 2 and long_leg and short_leg:
+                k_long = float(long_leg.get("strike", entry_price * 0.9))
+                k_short = float(short_leg.get("strike", entry_price * 0.95))
+                spread_width = max(0.01, k_short - k_long)
+                intrinsic_loss = max(0.0, min(spread_width, k_short - curr_underlying))
+                decay_factor = min(1.0, (curr_dte / 25.0) ** 0.5) if curr_dte < 25 else 1.0
+                time_val = max(0.0, abs_net - max(0.0, min(spread_width, k_short - entry_price))) * decay_factor
+                current_spread_val = max(0.0, min(spread_width, intrinsic_loss + time_val))
+            elif "PROTECTIVE_PUT" in strat_upper and long_leg:
+                k_long = float(long_leg.get("strike", entry_price * 0.95))
+                intrinsic = max(0.0, k_long - curr_underlying)
+                time_val = abs_net * min(1.0, (curr_dte / 25.0) ** 0.5) * 0.85
+                current_spread_val = max(0.0, intrinsic + time_val)
+            elif long_leg:
+                # Single long call / gamma straddle legs
+                total_val = 0.0
+                for leg in legs_list:
+                    k_leg = float(leg.get("strike", entry_price))
+                    ctype = str(leg.get("contract_type", "call")).lower()
+                    intr = max(0.0, curr_underlying - k_leg) if "call" in ctype else max(0.0, k_leg - curr_underlying)
+                    leg_prem = float(leg.get("premium", abs_net / max(1, len(legs_list))))
+                    t_val = leg_prem * min(1.0, (curr_dte / 25.0) ** 0.5) * 0.85
+                    total_val += intr + t_val
+                current_spread_val = max(0.0, total_val)
+
+            if is_credit_strat:
+                # Profit when cost to close (current_spread_val) falls below credit received (abs_net)
+                unrealized_pnl = (abs_net - current_spread_val) * 100.0 * num_contracts
+            else:
+                unrealized_pnl = (current_spread_val - abs_net) * 100.0 * num_contracts
 
             # 4. Profit Target Check (Standard 50% Max Profit Target)
             if max_prof > 0 and unrealized_pnl >= (0.50 * max_prof):
@@ -1295,8 +1368,8 @@ def revalue_open_options_positions(conn = None) -> Dict[str, Any]:
                 summary["closed_tp"] += 1
                 logging.info(f"[NITROUS_OPTIONS] Position {ticket_id} closed at 50% max profit: +${unrealized_pnl:.2f}")
 
-            # 5. Stop Loss Check (Underlying fell > 4.5% or broke downside floor)
-            elif curr_underlying < (entry_price * 0.95):
+            # 5. Stop Loss Check (Do NOT stop out protective put hedges when underlying drops)
+            elif ("PROTECTIVE_PUT" not in strat_upper) and curr_underlying < (entry_price * 0.95):
                 cur.execute(f"""
                     UPDATE {settings.mimir_schema}.mimir_options_positions
                     SET status = 'CLOSED_SL_UNDERLYING',

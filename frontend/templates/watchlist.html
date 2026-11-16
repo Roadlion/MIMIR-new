@@ -166,9 +166,10 @@
 
 <script>
 document.addEventListener('DOMContentLoaded', () => {
-    // Shared localStorage keys
+    // Shared localStorage keys (unified with index.html)
     const WATCHLIST_KEY = 'mimir_watchlist';
-    const WATCHLIST_STARRED_KEY = 'mimir_starred_tickers';
+    const WATCHLIST_STARRED_KEY = 'mimir_watchlist_starred';
+    const LEGACY_STARRED_KEY = 'mimir_starred_tickers';
     const TICKER_INFO_CACHE_KEY = 'mimir_ticker_info_cache';
 
     const DEFAULT_WATCHLIST = ['AAPL', 'MSFT', 'NVDA', 'TSLA', 'SPY', 'QQQ', 'BTC-USD', 'ETH-USD'];
@@ -194,7 +195,15 @@ document.addEventListener('DOMContentLoaded', () => {
 
     function getStarred() {
         try {
-            return JSON.parse(localStorage.getItem(WATCHLIST_STARRED_KEY)) || [];
+            const primary = JSON.parse(localStorage.getItem(WATCHLIST_STARRED_KEY)) || [];
+            const legacy = JSON.parse(localStorage.getItem(LEGACY_STARRED_KEY)) || [];
+            if (Array.isArray(legacy) && legacy.length > 0) {
+                const merged = Array.from(new Set([...(Array.isArray(primary) ? primary : []), ...legacy]));
+                localStorage.setItem(WATCHLIST_STARRED_KEY, JSON.stringify(merged));
+                localStorage.removeItem(LEGACY_STARRED_KEY);
+                return merged;
+            }
+            return Array.isArray(primary) ? primary : [];
         } catch { return []; }
     }
 

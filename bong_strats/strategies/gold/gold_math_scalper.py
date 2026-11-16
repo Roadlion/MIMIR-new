@@ -16,7 +16,7 @@ microstructure, utilizing:
 from __future__ import annotations
 
 import math
-from typing import Dict, Any, List
+from typing import Dict, Any, List, Optional
 import numpy as np
 import pandas as pd
 from bong_strats.base_strategy import StaticStrategy

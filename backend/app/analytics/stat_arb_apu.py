@@ -354,7 +354,7 @@ class StatArbAPU:
         s2 = np.log(p2)
 
         # 1. Online Kalman Filter Hedge Ratio & Residual Spread
-        kalman = KalmanPairEstimator(delta=1e-4, R=1e-3)
+        kalman = KalmanPairEstimator(delta=1e-5, R=1e-3)
         alpha_arr, beta_arr, spread_arr, std_arr, z_arr = kalman.fit_series(s1, s2)
 
         curr_beta = float(beta_arr[-1]) if len(beta_arr) else 1.0
@@ -364,9 +364,11 @@ class StatArbAPU:
         # Rolling mean spread
         mean_spread = float(np.mean(spread_arr[-min(30, len(spread_arr)):]))
 
-        # 2. ADF Stationarity Test & Ornstein-Uhlenbeck Half-Life
-        adf_stat = compute_adf_stat(spread_arr)
-        half_life = OUCalibrator.half_life(spread_arr)
+        # 2. ADF Stationarity Test & Ornstein-Uhlenbeck Half-Life (exclude initial warm-up bars)
+        warmup = min(10, len(spread_arr) // 5)
+        clean_spread = spread_arr[warmup:] if len(spread_arr) > warmup + 10 else spread_arr
+        adf_stat = compute_adf_stat(clean_spread)
+        half_life = OUCalibrator.half_life(clean_spread)
         is_cointegrated = adf_stat <= -2.2
 
         # Correlation

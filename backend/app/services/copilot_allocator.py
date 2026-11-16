@@ -307,7 +307,7 @@ def evaluate_signal_for_user(user: Dict[str, Any], signal: Dict[str, Any], conn=
     sector = signal.get("sector")
     if not sector:
         tw = get_ticker_sector_tailwinds(ticker, conn=conn)
-        sector = tw.get("sector") or "UNKNOWN"
+        sector = tw.get("sector_name") or tw.get("sector") or "General"
 
     total_equity = portfolio_state["total_equity"]
     dry_powder = portfolio_state["dry_powder"]
@@ -478,7 +478,7 @@ def record_user_buy(
         # Resolve sector if None
         if not sector:
             tw = get_ticker_sector_tailwinds(ticker, conn=conn)
-            sector = tw.get("sector") or "UNKNOWN"
+            sector = tw.get("sector_name") or tw.get("sector") or "General"
 
         # 1. Deduct dry powder
         new_dry_powder = round(dry_powder - total_cost, 2)

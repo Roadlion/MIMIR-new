@@ -160,8 +160,6 @@ def send_message(session_id: str, msg: ChatMessageCreate, db = Depends(get_db), 
     recent_history = history[-8:] if len(history) > 8 else history
     for h in recent_history:
         messages.append({"role": h["role"], "content": h["content"]})
-    for h in recent_history:
-        messages.append({"role": h["role"], "content": h["content"]})
         
     # 3. Call LLM with tools
     # Loop to handle up to 15 tool calls in a row
@@ -197,7 +195,9 @@ def send_message(session_id: str, msg: ChatMessageCreate, db = Depends(get_db), 
                     args = {}
                     
                 print(f"[Oracle] Executing Tool: {func_name}({args})")
-                tool_result = execute_oracle_tool(func_name, args)
+                tool_args = dict(args)
+                tool_args["_user_id"] = user_id
+                tool_result = execute_oracle_tool(func_name, tool_args)
                 
                 messages.append({
                     "role": "tool",
@@ -212,10 +212,10 @@ def send_message(session_id: str, msg: ChatMessageCreate, db = Depends(get_db), 
     # 4. Sanitize & Save Assistant Message
     final_message = sanitize_markdown(final_message)
     cur.execute(
-        "INSERT INTO yggdrasil.mimir_chat_messages (session_id, role, content) VALUES (%s, 'assistant', %s)",
+        f"INSERT INTO {schema}.mimir_chat_messages (session_id, role, content) VALUES (%s, 'assistant', %s)",
         (session_id, final_message)
     )
-    cur.execute("UPDATE yggdrasil.mimir_chat_sessions SET updated_at = NOW() WHERE id = %s", (session_id,))
+    cur.execute(f"UPDATE {schema}.mimir_chat_sessions SET updated_at = NOW() WHERE id = %s", (session_id,))
     db.commit()
     cur.close()
     
@@ -224,7 +224,7 @@ def send_message(session_id: str, msg: ChatMessageCreate, db = Depends(get_db), 
 @router.put("/sessions/{session_id}")
 def update_session(session_id: str, update_data: ChatSessionUpdate, db = Depends(get_db)):
     cur = db.cursor()
-    cur.execute("UPDATE yggdrasil.mimir_chat_sessions SET title = %s, updated_at = NOW() WHERE id = %s", (update_data.title, session_id))
+    cur.execute(f"UPDATE {schema}.mimir_chat_sessions SET title = %s, updated_at = NOW() WHERE id = %s", (update_data.title, session_id))
     if cur.rowcount == 0:
         cur.close()
         raise HTTPException(status_code=404, detail="Session not found")
@@ -235,8 +235,8 @@ def update_session(session_id: str, update_data: ChatSessionUpdate, db = Depends
 @router.delete("/sessions/{session_id}")
 def delete_session(session_id: str, db = Depends(get_db)):
     cur = db.cursor()
-    cur.execute("DELETE FROM yggdrasil.mimir_chat_messages WHERE session_id = %s", (session_id,))
-    cur.execute("DELETE FROM yggdrasil.mimir_chat_sessions WHERE id = %s", (session_id,))
+    cur.execute(f"DELETE FROM {schema}.mimir_chat_messages WHERE session_id = %s", (session_id,))
+    cur.execute(f"DELETE FROM {schema}.mimir_chat_sessions WHERE id = %s", (session_id,))
     if cur.rowcount == 0:
         cur.close()
         raise HTTPException(status_code=404, detail="Session not found")
@@ -248,7 +248,7 @@ def delete_session(session_id: str, db = Depends(get_db)):
 def export_session_docx(session_id: str, db = Depends(get_db)):
     cur = db.cursor()
     # Get session details
-    cur.execute("SELECT id, title, created_at FROM yggdrasil.mimir_chat_sessions WHERE id = %s", (session_id,))
+    cur.execute(f"SELECT id, title, created_at FROM {schema}.mimir_chat_sessions WHERE id = %s", (session_id,))
     session = cur.fetchone()
     if not session:
         cur.close()
@@ -256,7 +256,7 @@ def export_session_docx(session_id: str, db = Depends(get_db)):
 
     # Get message history
     cur.execute(
-        "SELECT role, content, created_at FROM yggdrasil.mimir_chat_messages WHERE session_id = %s ORDER BY created_at ASC, id ASC",
+        f"SELECT role, content, created_at FROM {schema}.mimir_chat_messages WHERE session_id = %s ORDER BY created_at ASC, id ASC",
         (session_id,)
     )
     messages = cur.fetchall()
@@ -308,7 +308,7 @@ def edit_message_and_regenerate(session_id: str, message_id: str, payload: Messa
     cur = db.cursor()
     # 1. Verify target message exists and is a user message
     cur.execute(
-        "SELECT id, created_at FROM yggdrasil.mimir_chat_messages WHERE id = %s AND session_id = %s AND role = 'user'",
+        f"SELECT id, created_at FROM {schema}.mimir_chat_messages WHERE id = %s AND session_id = %s AND role = 'user'",
         (msg_id_int, session_id)
     )
     target_msg = cur.fetchone()
@@ -320,20 +320,20 @@ def edit_message_and_regenerate(session_id: str, message_id: str, payload: Messa
     
     # 2. Delete all messages created AFTER this message in the session
     cur.execute(
-        "DELETE FROM yggdrasil.mimir_chat_messages WHERE session_id = %s AND (created_at > %s OR (created_at = %s AND id > %s))",
+        f"DELETE FROM {schema}.mimir_chat_messages WHERE session_id = %s AND (created_at > %s OR (created_at = %s AND id > %s))",
         (session_id, created_at, created_at, msg_id_int)
     )
     
     # 3. Update target message content
     cur.execute(
-        "UPDATE yggdrasil.mimir_chat_messages SET content = %s WHERE id = %s",
+        f"UPDATE {schema}.mimir_chat_messages SET content = %s WHERE id = %s",
         (payload.content, msg_id_int)
     )
     db.commit() # Commit truncation and edit to DB
     
     # 4. Re-fetch session history up to this updated message
     cur.execute(
-        "SELECT role, content FROM yggdrasil.mimir_chat_messages WHERE session_id = %s ORDER BY created_at ASC, id ASC",
+        f"SELECT role, content FROM {schema}.mimir_chat_messages WHERE session_id = %s ORDER BY created_at ASC, id ASC",
         (session_id,)
     )
     history = cur.fetchall()
@@ -382,10 +382,10 @@ def edit_message_and_regenerate(session_id: str, message_id: str, payload: Messa
     # 6. Sanitize & save new assistant response & commit
     final_message = sanitize_markdown(final_message)
     cur.execute(
-        "INSERT INTO yggdrasil.mimir_chat_messages (session_id, role, content) VALUES (%s, 'assistant', %s)",
+        f"INSERT INTO {schema}.mimir_chat_messages (session_id, role, content) VALUES (%s, 'assistant', %s)",
         (session_id, final_message)
     )
-    cur.execute("UPDATE yggdrasil.mimir_chat_sessions SET updated_at = NOW() WHERE id = %s", (session_id,))
+    cur.execute(f"UPDATE {schema}.mimir_chat_sessions SET updated_at = NOW() WHERE id = %s", (session_id,))
     db.commit()
     cur.close()
     
