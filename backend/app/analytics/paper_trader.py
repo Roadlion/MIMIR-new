@@ -60,15 +60,16 @@ def is_us_stock(ticker: str) -> bool:
         
     # Standard US equities consist of 1 to 5 alphabetical characters
     if t.replace(".", "").isalpha() and 1 <= len(t) <= 6:
-        if len(t) == 5 and t[-1] in ('F', 'Y'):
+        # Exclude 5-letter OTC foreign ('F'/'Y') and SPAC warrants/rights/units ('W'/'R'/'U')
+        if len(t) == 5 and t[-1] in ('F', 'Y', 'W', 'R', 'U'):
             return False
         return True
     return False
 
-# Execution blackout periods (all times ET)
+# Execution blackout periods (all times ET) — trimmed to opening/closing auction noise windows
 EXECUTION_BLACKOUT = {
-    'market_open': ('09:30', '10:15'),    # Retail emotion zone — do NOT enter
-    'market_close': ('15:45', '16:00'),   # End-of-day volatility — avoid
+    'market_open': ('09:30', '09:50'),    # Opening auction / spread settle (entries only)
+    'market_close': ('15:50', '16:00'),   # Closing auction MOC volatility (entries only)
 }
 
 REGIME_EXIT_RULES = {
@@ -85,10 +86,12 @@ TIER_HOLD_LIMITS = {
     'direct': {'min_hold': 1, 'max_hold': 10, 'optimal_hold': 5},
 }
 
-def is_execution_allowed(ignore_market_hours: bool = False) -> bool:
+def is_execution_allowed(ignore_market_hours: bool = False, for_exits: bool = False) -> bool:
     """
     Checks if current time is within US regular market hours (Mon-Fri 09:30-16:00 ET)
     and outside retail execution blackout windows (09:30-10:15 & 15:45-16:00 ET).
+    When for_exits=True, allows protective stop ratchets throughout regular market hours
+    (09:30-16:00 ET) without waiting for entry blackout windows to pass.
     If ignore_market_hours is True, allows execution anytime for testing.
     """
     if ignore_market_hours:
@@ -109,12 +112,15 @@ def is_execution_allowed(ignore_market_hours: bool = False) -> bool:
             print(f"[PAPER_TRADER] Execution paused: Outside regular market hours ({current_time} ET).")
             return False
 
-        # 3. Monday Morning Strategy delay
-        if now_et.weekday() == 0 and current_time < '10:30':
-            print("[PAPER_TRADER] Execution paused: Monday Morning Strategy delay until 10:30 AM ET.")
+        if for_exits:
+            return True
+
+        # 3. Monday Morning Strategy delay (entries only, aligned to 10:00 ET)
+        if now_et.weekday() == 0 and current_time < '10:00':
+            print("[PAPER_TRADER] Execution paused: Monday Morning Strategy delay until 10:00 AM ET.")
             return False
             
-        # 4. Blackout windows within regular session
+        # 4. Blackout windows within regular session (entries & market hold-expiration closes)
         for name, (start, end) in EXECUTION_BLACKOUT.items():
             if start <= current_time <= end:
                 print(f"[PAPER_TRADER] Execution paused during blackout window ({name}: {start}-{end} ET).")
@@ -124,6 +130,39 @@ def is_execution_allowed(ignore_market_hours: bool = False) -> bool:
     except Exception as e:
         print(f"[PAPER_TRADER] Warning during execution time check: {e}")
         return False
+
+def _get_mt5_live_price(ticker: str, is_buy: bool = True) -> Optional[float]:
+    """Best-effort live MT5 quote for drift checks; returns None if unavailable."""
+    try:
+        import MetaTrader5 as mt5
+        if not ensure_mt5_connected():
+            return None
+        b_sym = resolve_mt5_symbol(ticker)
+        if not b_sym:
+            return None
+        tick = mt5.symbol_info_tick(b_sym)
+        if not tick:
+            return None
+        px = float(tick.ask if is_buy else tick.bid)
+        return px if px > 0 else None
+    except Exception:
+        return None
+
+
+def _fetch_real_adv_usd(ticker: str) -> Optional[float]:
+    """Fetches true 20-day average daily dollar volume from yfinance when DB stores tick volume."""
+    try:
+        import yfinance as yf
+        hist = yf.Ticker(ticker.strip().upper()).history(period="1mo", interval="1d")
+        if hist is not None and not hist.empty and "Close" in hist and "Volume" in hist:
+            dv = (hist["Close"] * hist["Volume"]).tail(20)
+            mean_dv = float(dv.mean())
+            if mean_dv > 0:
+                return mean_dv
+    except Exception:
+        pass
+    return None
+
 
 def check_herd_arrival(ticker: str, conn=None) -> bool:
     """When social volume spikes > 3x AND unanimity > 0.85, retail herd has arrived."""
@@ -173,9 +212,9 @@ def get_ticker_atr_data(ticker: str, current_price: float, cur=None) -> dict[str
             if trs:
                 atr_dollar = sum(trs) / len(trs)
                 atr_pct = (atr_dollar / current_price) * 100.0
-                # Volatility-Normalized Dynamic Stops (2.5x ATR SL clamped [3.5%, 8.0%], 4.0x ATR TP clamped [6.0%, 16.0%])
-                sl_pct = max(3.5, min(8.0, 2.5 * atr_pct))
-                tp_pct = max(6.0, min(16.0, 4.0 * atr_pct))
+                # Volatility-Normalized Dynamic Stops (2.0x ATR SL clamped [3.0%, 6.5%], 3.0x ATR TP clamped [6.0%, 12.5%])
+                sl_pct = max(3.0, min(6.5, 2.0 * atr_pct))
+                tp_pct = max(6.0, min(12.5, 3.0 * atr_pct))
                 tp_pct = max(tp_pct, round(sl_pct * 1.67, 2))
                 return {
                     "atr": round(atr_dollar, 4),
@@ -684,6 +723,32 @@ def execute_single_paper_trade(
             except Exception as m_err:
                 logger.warning(f"[PAPER_TRADER] Macro check warning: {m_err}")
 
+        # Trigger-price drift & invalidation guard: avoid chasing stale or breached setups
+        if not force and not is_exit and trigger_price > 0:
+            live_px = _get_mt5_live_price(ticker, is_buy=(signal_type == "BUY"))
+            if live_px is not None:
+                drift_reject_reason = None
+                if signal_type == "BUY":
+                    if live_px > trigger_price * 1.04:
+                        drift_reject_reason = f"Live price ${live_px:.2f} drifted >4.0% above signal trigger ${trigger_price:.2f}"
+                    elif stop_loss and live_px <= stop_loss:
+                        drift_reject_reason = f"Live price ${live_px:.2f} already breached signal stop ${stop_loss:.2f}"
+                elif signal_type == "SELL":
+                    if live_px < trigger_price * 0.96:
+                        drift_reject_reason = f"Live price ${live_px:.2f} drifted >4.0% below signal trigger ${trigger_price:.2f}"
+                    elif stop_loss and live_px >= stop_loss:
+                        drift_reject_reason = f"Live price ${live_px:.2f} already breached signal stop ${stop_loss:.2f}"
+
+                if drift_reject_reason:
+                    if signal_id:
+                        cur.execute(f"""
+                            UPDATE {settings.mimir_schema}.mimir_trade_signals
+                            SET status = 'EXPIRED'
+                            WHERE id = %s AND status = 'PENDING'
+                        """, (signal_id,))
+                        conn.commit()
+                    return {"success": False, "status": "STALE_DRIFT_REJECTED", "message": drift_reject_reason}
+
         # Dynamic SL / TP calculation (computed prior to sizing for risk parity per share)
         if stop_loss and trigger_price > 0:
             trade_sl_pct = abs(trigger_price - stop_loss) / trigger_price * 100.0
@@ -693,7 +758,7 @@ def execute_single_paper_trade(
 
         if target_price and trigger_price > 0:
             trade_tp_pct = abs(target_price - trigger_price) / trigger_price * 100.0
-            trade_tp_pct = max(6.0, min(15.0, trade_tp_pct))
+            trade_tp_pct = max(6.0, min(12.5, trade_tp_pct))
         else:
             _, trade_tp_pct = get_ticker_atr_bounds(ticker, trigger_price, cur=cur)
 
@@ -717,8 +782,10 @@ def execute_single_paper_trade(
             trade_alloc = base_alloc * multiplier
         else:
             # P1 Track 3: Volatility-Parity / Fixed Risk Budget Sizing
-            # 1. Total Account Equity
-            account_equity = float(config.get("initial_capital", 100000.0))
+            # 1. Total Account Equity (guard against stale low initial_capital config)
+            account_equity = float(config.get("initial_capital", 100000.0) or 100000.0)
+            if account_equity < 1000.0:
+                account_equity = 100000.0
             try:
                 acc_sum = get_terminal_and_account_status()
                 if acc_sum.get("connected") and float(acc_sum.get("equity", 0) or 0) > 1000.0:
@@ -741,10 +808,11 @@ def execute_single_paper_trade(
             trade_alloc = min(trade_alloc, account_equity * max_equity_pct)
 
             # 5. ADV Liquidity Cap (default 1.0% of 20-day Average Daily Dollar Volume)
+            # Note: v_mimir_daily_ohlcv may hold MT5 tick volume (<50k/day); fall back to yfinance real share volume if detected.
             max_adv_frac = float(config.get("max_adv_pct", 1.0)) / 100.0
             try:
                 cur.execute(f"""
-                    SELECT AVG(sub.close * sub.volume) AS adv
+                    SELECT AVG(sub.close * sub.volume) AS adv, AVG(sub.volume) AS avg_vol
                     FROM (
                         SELECT close, volume
                         FROM {settings.mimir_schema}.v_mimir_daily_ohlcv
@@ -755,7 +823,17 @@ def execute_single_paper_trade(
                 """, (ticker.strip().upper(),))
                 adv_row = cur.fetchone()
                 if adv_row:
-                    adv_val = float((adv_row["adv"] if isinstance(adv_row, dict) else adv_row[0]) or 0.0)
+                    if isinstance(adv_row, dict):
+                        adv_val = float(adv_row.get("adv") or 0.0)
+                        avg_vol_val = adv_row.get("avg_vol")
+                    else:
+                        adv_val = float(adv_row[0] or 0.0)
+                        avg_vol_val = adv_row[1] if len(adv_row) > 1 else None
+
+                    if avg_vol_val is not None and float(avg_vol_val) < 50000.0:
+                        real_adv = _fetch_real_adv_usd(ticker)
+                        adv_val = real_adv if (real_adv and real_adv > 0) else 0.0
+
                     if adv_val > 0:
                         max_adv_usd = adv_val * max_adv_frac
                         trade_alloc = min(trade_alloc, max(max_adv_usd, 500.0))
@@ -946,7 +1024,15 @@ def auto_execute_pending_alerts() -> Dict[str, Any]:
 
     try:
         schema = settings.mimir_schema
-        # Institutional Priority Queue: Rank pending alerts by conviction score DESC, upside potential DESC, then FIFO
+        # Auto-expire stale PENDING signals (>24h) before scanning so old setups never execute days late
+        cur.execute(f"""
+            UPDATE {schema}.mimir_trade_signals
+            SET status = 'EXPIRED'
+            WHERE status = 'PENDING' AND created_at < NOW() - INTERVAL '24 hours'
+        """)
+        conn.commit()
+
+        # Institutional Priority Queue: Rank fresh pending alerts by conviction score DESC, upside potential DESC, then FIFO
         cur.execute(f"""
             SELECT s.id, s.ticker, s.signal_type, s.trigger_price, s.rsi_value, s.sentiment_score,
                    s.support_level, s.resistance_level, s.reason, s.created_at,
@@ -956,6 +1042,7 @@ def auto_execute_pending_alerts() -> Dict[str, Any]:
             FROM {schema}.mimir_trade_signals s
             LEFT JOIN {schema}.mimir_ticker_parameters p ON s.ticker = p.ticker
             WHERE s.status = 'PENDING'
+              AND s.created_at >= NOW() - INTERVAL '24 hours'
             ORDER BY 
                 COALESCE(s.conviction_score, 0.5) DESC,
                 CASE 
@@ -1056,6 +1143,110 @@ def auto_execute_pending_alerts() -> Dict[str, Any]:
         conn.close()
 
 
+def sync_closed_mt5_deals_to_db(
+    magic: Optional[int] = None,
+    open_positions: Optional[List[Dict[str, Any]]] = None,
+    conn=None,
+    days: int = 14
+) -> int:
+    """
+    Reconciles broker-side MT5 exits (Stop Loss, Take Profit, Ratchet SL, Manual Close)
+    into mimir_paper_trade_log so DB audit history matches MT5 deals.
+    """
+    if magic is None:
+        magic = int(get_paper_config().get("mt5_magic", MIMIR_MAGIC))
+    if open_positions is None:
+        open_positions = get_open_positions(magic_only=magic)
+    open_tickets = {int(p["ticket"]) for p in open_positions if p.get("ticket")}
+
+    closed_deals = get_closed_deals(days=days, magic_only=magic)
+    if not closed_deals:
+        return 0
+    deals_by_pos = {int(d["position_id"]): d for d in closed_deals if d.get("position_id")}
+
+    close_conn = False
+    if conn is None:
+        conn = get_db_connection_dict()
+        close_conn = True
+
+    synced = 0
+    cur = conn.cursor()
+    try:
+        schema = settings.mimir_schema
+        cur.execute(f"""
+            SELECT b.ticker, b.entry_price, b.quantity, b.entry_time, b.mt5_ticket, b.user_id, b.strategy_name
+            FROM {schema}.mimir_paper_trade_log b
+            WHERE b.mt5_ticket IS NOT NULL
+              AND b.action IN ('BUY', 'LONG')
+              AND NOT EXISTS (
+                  SELECT 1 FROM {schema}.mimir_paper_trade_log s
+                  WHERE s.mt5_ticket = b.mt5_ticket AND s.action IN ('SELL', 'CLOSE', 'EXIT')
+              )
+        """)
+        unlogged_buys = cur.fetchall()
+        gmt_plus_7 = timezone(timedelta(hours=7))
+
+        for row in unlogged_buys:
+            ticket = int(row["mt5_ticket"] if isinstance(row, dict) else row[4])
+            if ticket in open_tickets or ticket not in deals_by_pos:
+                continue
+
+            deal = deals_by_pos[ticket]
+            ticker = (row["ticker"] if isinstance(row, dict) else row[0]).upper()
+            entry_price = float(row["entry_price"] if isinstance(row, dict) else row[1])
+            qty = float(deal.get("quantity") or (row["quantity"] if isinstance(row, dict) else row[2]))
+            entry_time = row["entry_time"] if isinstance(row, dict) else row[3]
+            user_id = (row["user_id"] if isinstance(row, dict) else row[5]) or 1
+            strategy_name = (row["strategy_name"] if isinstance(row, dict) else row[6]) or "war_rig"
+
+            exit_price = float(deal.get("exit_price", 0.0))
+            realized_pnl = float(deal.get("net_pnl", deal.get("realized_pnl", 0.0)))
+            realized_pnl_pct = ((exit_price - entry_price) / entry_price * 100.0) if entry_price > 0 and exit_price > 0 else None
+
+            raw_reason = str(deal.get("exit_reason") or "").lower()
+            if "[tp" in raw_reason:
+                exit_reason = "TAKE_PROFIT"
+            elif "[sl" in raw_reason:
+                exit_reason = "RATCHET_STOP" if realized_pnl > 0 else "STOP_LOSS"
+            else:
+                exit_reason = "MT5_EXIT"
+
+            exit_dt = datetime.now(gmt_plus_7)
+            if deal.get("exit_time"):
+                try:
+                    exit_dt = datetime.strptime(deal["exit_time"], "%Y-%m-%d %H:%M:%S").replace(tzinfo=gmt_plus_7)
+                except Exception:
+                    pass
+
+            cur.execute(f"""
+                INSERT INTO {schema}.mimir_paper_trade_log
+                (ticker, action, entry_price, exit_price, quantity, entry_time, exit_time,
+                 exit_reason, realized_pnl, realized_pnl_pct, notes, user_id, mt5_ticket, mt5_deal_id, strategy_name)
+                VALUES (%s, 'SELL', %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+            """, (
+                ticker, entry_price, exit_price, qty, entry_time, exit_dt,
+                exit_reason, realized_pnl, realized_pnl_pct,
+                deal.get("notes") or f"Synced MT5 {exit_reason}",
+                user_id, ticket, deal.get("deal_id"), strategy_name
+            ))
+            synced += 1
+
+        if synced > 0:
+            conn.commit()
+        return synced
+    except Exception as e:
+        try:
+            conn.rollback()
+        except Exception:
+            pass
+        logger.warning(f"[PAPER_TRADER] MT5 deal sync warning: {e}")
+        return 0
+    finally:
+        cur.close()
+        if close_conn:
+            conn.close()
+
+
 def process_paper_position_exits() -> Dict[str, Any]:
     """
     Monitors open MT5 positions for hold days expiration.
@@ -1066,16 +1257,20 @@ def process_paper_position_exits() -> Dict[str, Any]:
     if not auto_exit_hold:
         return {"closed_count": 0, "message": "Auto-exit on hold days is disabled."}
 
-    # Update 2: Enforce market hours and retail blackout window on auto-exits
+    # Allow protective stop ratchets and peak tracking throughout regular market hours (09:30-16:00 ET)
     ignore_hours = config.get("ignore_market_hours", False)
-    if not is_execution_allowed(ignore_market_hours=ignore_hours):
+    if not is_execution_allowed(ignore_market_hours=ignore_hours, for_exits=True):
         return {
             "closed_count": 0,
-            "message": "Paper position exits paused: outside US regular market hours (09:30-16:00 ET) or during retail blackout windows (09:30-10:15 & 15:45-16:00 ET)."
+            "message": "Paper position exits paused: outside US regular market hours (09:30-16:00 ET)."
         }
 
     magic = int(config.get("mt5_magic", MIMIR_MAGIC))
     positions = get_open_positions(magic_only=magic)
+    try:
+        sync_closed_mt5_deals_to_db(magic=magic, open_positions=positions)
+    except Exception:
+        pass
     if not positions:
         return {"closed_count": 0, "message": "No open MT5 positions to evaluate."}
 
@@ -1152,43 +1347,49 @@ def process_paper_position_exits() -> Dict[str, Any]:
                         except Exception:
                             pass
 
-                # 3. Dynamic Volatility-Adaptive Triggers
-                # Tier 1 (Breakeven Lock): max(4.5%, 1.5 * ATR%)
-                # Tier 2 (Lock 1.0 ATR Profit): max(7.5%, 2.5 * ATR%)
-                # Tier 3 (Chandelier Trail): max(12.0%, 3.5 * ATR%)
-                t1_trigger = max(4.5, 1.5 * atr_pct)
-                t2_trigger = max(7.5, 2.5 * atr_pct)
-                t3_trigger = max(12.0, 3.5 * atr_pct)
+                # 3. Dynamic Volatility-Adaptive Triggers (tightened to eliminate mid-profit dead zone)
+                # Tier 1 (Breakeven Lock): max(4.0%, 1.2 * ATR%) -> lock +0.5%
+                # Tier 2 (Mid-Profit Lock): max(5.2%, 1.5 * ATR%) -> lock max(+0.65 ATR, +45% of peak open gain)
+                # Tier 3 (Chandelier Trail): max(7.5%, 2.2 * ATR%) -> trail max(+1.0 ATR, Peak - 1.25 ATR)
+                peak_gain_pct = ((peak_price - entry_price) / entry_price) * 100.0 if is_buy else ((entry_price - peak_price) / entry_price) * 100.0
+                effective_gain_pct = max(gain_pct, peak_gain_pct)
+
+                t1_trigger = max(4.0, 1.2 * atr_pct)
+                t2_trigger = max(5.2, 1.5 * atr_pct)
+                t3_trigger = max(7.5, 2.2 * atr_pct)
 
                 target_sl = None
                 tier_label = ""
                 locked_pct = 0.0
 
-                if gain_pct >= t3_trigger:
-                    # Tier 3: Chandelier trailing stop (Peak - 1.5 ATR for BUY)
+                if effective_gain_pct >= t3_trigger:
+                    # Tier 3: Chandelier trailing stop (Peak - 1.25 ATR, floored at +1.0 ATR above entry)
                     if is_buy:
-                        ch_sl = round(peak_price - (1.5 * atr_dollar), 2)
+                        ch_sl = round(max(entry_price + (1.0 * atr_dollar), peak_price - (1.25 * atr_dollar)), 2)
                         target_sl = max(curr_sl, ch_sl)
                         locked_pct = round(((target_sl - entry_price) / entry_price) * 100.0, 2)
                     else:
-                        ch_sl = round(peak_price + (1.5 * atr_dollar), 2)
+                        ch_sl = round(min(entry_price - (1.0 * atr_dollar), peak_price + (1.25 * atr_dollar)), 2)
                         target_sl = min(curr_sl, ch_sl) if curr_sl > 0 else ch_sl
                         locked_pct = round(((entry_price - target_sl) / entry_price) * 100.0, 2)
-                    tier_label = f"Tier 3 Chandelier (Peak ${peak_price:.2f} - 1.5 ATR)"
+                    tier_label = f"Tier 3 Chandelier (Peak ${peak_price:.2f} - 1.25 ATR)"
 
-                elif gain_pct >= t2_trigger:
-                    # Tier 2: Lock 1.0 ATR profit
+                elif effective_gain_pct >= t2_trigger:
+                    # Tier 2: Mid-profit lock (45% of peak gain or +0.65 ATR, whichever is tighter)
                     if is_buy:
-                        target_sl = round(entry_price + (1.0 * atr_dollar), 2)
+                        t2_sl = round(max(entry_price + (0.65 * atr_dollar), entry_price + 0.45 * (peak_price - entry_price)), 2)
+                        target_sl = max(curr_sl, t2_sl)
                         locked_pct = round(((target_sl - entry_price) / entry_price) * 100.0, 2)
                     else:
-                        target_sl = round(entry_price - (1.0 * atr_dollar), 2)
+                        t2_sl = round(min(entry_price - (0.65 * atr_dollar), entry_price - 0.45 * (entry_price - peak_price)), 2)
+                        target_sl = min(curr_sl, t2_sl) if curr_sl > 0 else t2_sl
                         locked_pct = round(((entry_price - target_sl) / entry_price) * 100.0, 2)
-                    tier_label = f"Tier 2 Lock (+1.0 ATR / +{locked_pct:.1f}%)"
+                    tier_label = f"Tier 2 Profit Lock (+{locked_pct:.1f}% / Peak ${peak_price:.2f})"
 
-                elif gain_pct >= t1_trigger:
+                elif effective_gain_pct >= t1_trigger:
                     # Tier 1: Breakeven lock +0.5%
-                    target_sl = round(entry_price * 1.005, 2) if is_buy else round(entry_price * 0.995, 2)
+                    t1_sl = round(entry_price * 1.005, 2) if is_buy else round(entry_price * 0.995, 2)
+                    target_sl = max(curr_sl, t1_sl) if is_buy else (min(curr_sl, t1_sl) if curr_sl > 0 else t1_sl)
                     tier_label = f"Tier 1 Breakeven Lock (+{t1_trigger:.1f}% trigger)"
                     locked_pct = 0.5
 
@@ -1250,6 +1451,9 @@ def process_paper_position_exits() -> Dict[str, Any]:
             hold_days = int(row["optimal_hold_days"]) if row and row["optimal_hold_days"] else 10
 
             if open_dt + timedelta(days=hold_days) <= now_local:
+                # Hold-expiration market closes still respect retail blackout windows to avoid wide opening/closing spreads
+                if not is_execution_allowed(ignore_market_hours=ignore_hours, for_exits=False):
+                    continue
                 # Sanity check: verify live quote is reasonable before market close deal
                 # Avoid closing into an erratic zero or >25% anomalous opening spread print
                 curr_price = float(pos.get("current_price", 0.0))
@@ -1315,6 +1519,10 @@ def get_paper_trading_summary() -> Dict[str, Any]:
     mt5_status = get_terminal_and_account_status()
     magic = int(config.get("mt5_magic", MIMIR_MAGIC))
     open_positions = get_open_positions(magic_only=magic)
+    try:
+        sync_closed_mt5_deals_to_db(magic=magic, open_positions=open_positions)
+    except Exception:
+        pass
     closed_deals = get_closed_deals(days=90)
 
     # Enrich open positions with sector classification

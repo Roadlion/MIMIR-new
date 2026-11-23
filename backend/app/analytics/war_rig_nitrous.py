@@ -22,6 +22,8 @@ target (3.0x ATR), and holding window to solve for institutional options leverag
 """
 
 import math
+import time
+import threading
 import logging
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
@@ -30,7 +32,7 @@ from typing import Dict, List, Optional, Any, Tuple, Literal
 import numpy as np
 import pandas as pd
 
-from .options_data import get_options_service, OptionsChain, OptionContract
+from .options_data import get_options_service, OptionsChain, OptionContract, OptionsDataService
 from .options_pricing import (
     calculate_greeks,
     black_scholes_price,
@@ -211,6 +213,8 @@ class WarRigNitrousBridge:
 
     def __init__(self, options_service=None):
         self.options_service = options_service or get_options_service()
+        self._iv_rank_cache: Dict[Tuple[str, float], Tuple[float, float]] = {}
+        self._iv_lock = threading.Lock()
 
     def _create_synthetic_chain(self, ticker: str, spot_price: float, avg_iv: float = 0.35) -> OptionsChain:
         """
@@ -277,9 +281,23 @@ class WarRigNitrousBridge:
             fetched_at=datetime.now(timezone.utc)
         )
 
-    def _get_chain(self, ticker: str, spot_price: Optional[float] = None) -> Optional[OptionsChain]:
+    def _get_chain(
+        self,
+        ticker: str,
+        spot_price: Optional[float] = None,
+        target_days_list: Optional[List[int]] = None,
+        earnings_date: Optional[date] = None
+    ) -> Optional[OptionsChain]:
         try:
-            chain = self.options_service.fetch_chain(ticker)
+            if target_days_list and isinstance(self.options_service, OptionsDataService):
+                chain = self.options_service.fetch_targeted_chain(
+                    ticker,
+                    target_days_list=target_days_list,
+                    earnings_date=earnings_date,
+                    underlying_price=spot_price
+                )
+            else:
+                chain = self.options_service.fetch_chain(ticker)
             if chain and getattr(chain, "expirations", []):
                 return chain
         except Exception as e:
@@ -339,6 +357,18 @@ class WarRigNitrousBridge:
         if current_iv <= 0.001:
             current_iv = 0.35
 
+        cache_key = (ticker.strip().upper(), round(float(current_iv), 2))
+        now_ts = time.time()
+        with self._iv_lock:
+            cached = self._iv_rank_cache.get(cache_key)
+            if cached and (now_ts - cached[1] < 300.0):
+                return cached[0]
+
+        def _store_and_return(val: float) -> float:
+            with self._iv_lock:
+                self._iv_rank_cache[cache_key] = (val, time.time())
+            return val
+
         # Query database for 1-year historical prices to get HV bounds
         conn = None
         try:
@@ -368,7 +398,7 @@ class WarRigNitrousBridge:
                         if hv_max > hv_min:
                             # Project IV Rank using realized volatility corridor
                             rank = ((current_iv - hv_min) / (hv_max - hv_min)) * 100.0
-                            return float(np.clip(rank, 5.0, 95.0))
+                            return _store_and_return(float(np.clip(rank, 5.0, 95.0)))
         except Exception as e:
             logger.debug(f"[NITROUS] IV Rank calculation fallback for {ticker}: {e}")
         finally:
@@ -377,7 +407,7 @@ class WarRigNitrousBridge:
 
         # Fallback heuristic based on typical equity volatility distribution
         approx_rank = (current_iv - 0.20) / (0.80 - 0.20) * 100.0
-        return float(np.clip(approx_rank, 10.0, 90.0))
+        return _store_and_return(float(np.clip(approx_rank, 10.0, 90.0)))
 
     def solve_mode_a_bull_call_spread(
         self,
@@ -852,7 +882,14 @@ class WarRigNitrousBridge:
         both Nitro Mode A and Nitro Mode B ready-to-execute configurations with exact strike prices.
         """
         inp = NitrousBridgeInput.from_signal_dict(signal_payload)
-        chain = self._get_chain(inp.ticker, spot_price=inp.trigger_price)
+        holding_a = max(7, inp.days_until_earnings + 3) if (inp.days_until_earnings and inp.days_until_earnings > 0) else 28
+        holding_b = max(7, inp.days_until_earnings + 2) if (inp.days_until_earnings and inp.days_until_earnings > 0) else 21
+        chain = self._get_chain(
+            inp.ticker,
+            spot_price=inp.trigger_price,
+            target_days_list=[holding_a, holding_b],
+            earnings_date=inp.earnings_date
+        )
 
         result_a = None
         result_b = None

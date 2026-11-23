@@ -559,9 +559,9 @@ def review_earnings(ticker: str) -> Dict[str, Any]:
     }
 
 # 5. Portfolio Audit & Reconciliation Skill
-def reconcile_portfolio_audit() -> Dict[str, Any]:
+def reconcile_portfolio_audit(user_id: int = 1) -> Dict[str, Any]:
     """
-    Audits MIMIR shadow portfolio ledger, checks transaction consistency, fees, and unhedged asset risks.
+    Audits the user's real portfolio ledger, checks transaction consistency, fees, and unhedged asset risks.
     Uses exact Decimal arithmetic and micro-dust snapping to eliminate floating point reconciliation breaks.
     """
     conn = get_db_connection_dict()
@@ -570,8 +570,10 @@ def reconcile_portfolio_audit() -> Dict[str, Any]:
         cur.execute(f"""
             SELECT ticker, transaction_type, quantity, buy_price, brokerage_fee, regulatory_fee, other_fee
             FROM {settings.mimir_schema}.mimir_portfolio
+            WHERE user_id = %s
+              AND (source IS NULL OR source = 'MANUAL' OR source = '')
             ORDER BY order_date ASC
-        """)
+        """, (int(user_id),))
         txs = cur.fetchall()
         cur.close()
         conn.close()

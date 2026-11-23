@@ -52,10 +52,8 @@ NICHE_RSS_FEEDS = [
     {"url": "https://www.fna.usda.gov/rss-feeds/policy-memo-fdp", "type": "usda"},
     {"url": "https://www.fna.usda.gov/rss-feeds/policy-memo-cnp", "type": "usda"},
     {"url": "https://www.fna.usda.gov/rss-feeds/policy-memo-sfmnp", "type": "usda"},
-    {"url": "https://www.usda.gov/rss/home.xml", "type": "usda"},
     # — Energy —
     {"url": "https://oilprice.com/rss/main", "type": "energy"},
-    {"url": "https://www.eia.gov/todayinenergy/feed.xml", "type": "energy"},
     # — Shipping —
     {"url": "https://www.hellenicshippingnews.com/feed/", "type": "shipping"},
     {"url": "https://splash247.com/feed/", "type": "shipping"},

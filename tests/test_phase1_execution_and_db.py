@@ -292,3 +292,194 @@ def test_risk_manager_circuit_breaker_calls_send_macro_shock_alert():
         mock_shock.assert_called_once()
         assert mock_shock.call_args.kwargs["shock_type"] == "CIRCUIT_BREAKER_TRIPPED"
         assert mock_shock.call_args.kwargs["severity"] == "CRITICAL"
+
+
+def test_paper_trader_tier2_ratchet_and_blackout_bypass():
+    from zoneinfo import ZoneInfo
+    from backend.app.analytics import paper_trader
+
+    # 1. During 09:40 ET opening blackout (Thu 2026-11-19 09:40 ET):
+    # entries are blocked, but exit/ratchet monitoring is allowed.
+    # At 09:55 ET (after shortened 09:30-09:50 blackout), entries are allowed too.
+    open_blackout_et = datetime(2026, 11, 19, 9, 40, tzinfo=ZoneInfo("America/New_York"))
+    post_blackout_et = datetime(2026, 11, 19, 9, 55, tzinfo=ZoneInfo("America/New_York"))
+    with patch("backend.app.analytics.paper_trader.datetime") as mock_dt:
+        mock_dt.now.return_value = open_blackout_et
+        assert paper_trader.is_execution_allowed(ignore_market_hours=False, for_exits=False) is False
+        assert paper_trader.is_execution_allowed(ignore_market_hours=False, for_exits=True) is True
+        mock_dt.now.return_value = post_blackout_et
+        assert paper_trader.is_execution_allowed(ignore_market_hours=False, for_exits=False) is True
+
+    # 2. AMZN-like scenario: entry=257.02, peak/current=271.21 (+5.52%), ATR=9.61 (3.54%).
+    # Tier 2 (max(5.2, 1.5*3.54)=5.31%) should lock 45% of peak gain (~263.41),
+    # NOT stay stuck at Tier 1 breakeven (258.31). Also hold-maturity market close
+    # remains deferred during the opening blackout.
+    mock_cur = MagicMock()
+    mock_cur.fetchone.side_effect = [
+        {"peak_price": None},
+        {"optimal_hold_days": 5},
+    ]
+    mock_conn = MagicMock()
+    mock_conn.cursor.return_value = mock_cur
+
+    old_open_gmt7 = datetime.now(timezone(timedelta(hours=7))) - timedelta(days=6)
+    pos = {
+        "ticker": "AMZN",
+        "open_time": old_open_gmt7.strftime("%Y-%m-%d %H:%M:%S"),
+        "avg_entry_price": 257.02,
+        "current_price": 271.21,
+        "sl": 246.55,
+        "ticket": 11424231412,
+        "action": "BUY",
+        "quantity": 36.0,
+        "unrealized_pnl": 510.84,
+    }
+    cfg = {"auto_exit_on_hold_days": True, "ignore_market_hours": False, "mt5_magic": 202409}
+
+    def fake_is_allowed(ignore_market_hours=False, for_exits=False):
+        return bool(for_exits)
+
+    with patch.object(paper_trader, "get_paper_config", return_value=cfg), \
+         patch.object(paper_trader, "is_execution_allowed", side_effect=fake_is_allowed), \
+         patch.object(paper_trader, "get_open_positions", return_value=[pos]), \
+         patch.object(paper_trader, "get_db_connection_dict", return_value=mock_conn), \
+         patch.object(paper_trader, "get_ticker_atr_data", return_value={"atr": 9.61, "atr_pct": 3.54, "sl_pct": 6.5, "tp_pct": 10.62}), \
+         patch.object(paper_trader, "check_herd_arrival", return_value=False), \
+         patch("backend.app.analytics.narrative_tracker.is_narrative_fading", return_value=False), \
+         patch.object(paper_trader, "modify_position_sltp", return_value={"success": True}) as mock_mod, \
+         patch.object(paper_trader, "close_position") as mock_close, \
+         patch("backend.app.services.discord_notifier.send_ratchet_alert"):
+        res = paper_trader.process_paper_position_exits()
+        assert res["closed_count"] == 0
+        mock_close.assert_not_called()
+        expected_sl = round(max(257.02 + 0.65 * 9.61, 257.02 + 0.45 * (271.21 - 257.02)), 2)
+        mock_mod.assert_called_once_with(ticket=11424231412, sl=expected_sl)
+
+
+def test_war_rig_execution_bounds_tightened_tp():
+    import pandas as pd
+    from backend.app.analytics.war_rig_engine import calculate_war_rig_execution_bounds
+
+    # 20-day synthetic series around $200 with $4 daily range (~2% ATR)
+    df = pd.DataFrame({
+        "high": [202.0] * 20,
+        "low": [198.0] * 20,
+        "close": [200.0] * 20,
+    })
+    trig, tp, sl, rr = calculate_war_rig_execution_bounds(df)
+    assert trig == 200.0
+    assert rr >= 2.50
+    upside_pct = (tp - trig) / trig * 100.0
+    assert 7.5 <= upside_pct <= 10.0  # No longer forced to 12.0%+ floor
+
+
+def test_warrant_filter_adv_tick_fallback_drift_ttl_and_risk_dict_cursor():
+    from backend.app.analytics import paper_trader
+    from backend.app.services import risk_manager
+
+    # 1. Warrant/unit/rights suffix rejection
+    assert paper_trader.is_us_stock("AMZN") is True
+    assert paper_trader.is_us_stock("BRK.B") is True
+    assert paper_trader.is_us_stock("KOYNW") is False
+    assert paper_trader.is_us_stock("TESTR") is False
+    assert paper_trader.is_us_stock("TESTU") is False
+
+    # 2. risk_manager handles RealDictCursor without KeyError: 0
+    mock_dict_cur = MagicMock()
+    mock_dict_cur.fetchone.side_effect = [{"cnt": 5}, {"cnt": 0}]
+    mock_dict_conn = MagicMock()
+    mock_dict_conn.cursor.return_value = mock_dict_cur
+    ok, msg = risk_manager.check_trade_pacing_and_rate_limits("AMZN", conn=mock_dict_conn)
+    assert ok is False
+    assert "daily trade limit" in msg.lower()
+
+    # 3. DB tick-volume ADV (<50k avg_vol) falls back to real ADV instead of crushing sizing to $500
+    mock_cur = MagicMock()
+    mock_cur.fetchone.return_value = {"adv": 50000.0, "avg_vol": 1500.0}
+    mock_conn = MagicMock()
+    mock_conn.cursor.return_value = mock_cur
+    cfg = {
+        "is_enabled": True,
+        "us_stocks_only": True,
+        "ignore_market_hours": True,
+        "position_size_type": "RISK_PARITY",
+        "initial_capital": 200.0,  # stale low config should not break equity fallback
+        "risk_per_trade_pct": 1.0,
+        "max_position_equity_pct": 10.0,
+        "max_adv_pct": 1.0,
+        "max_open_positions": 15,
+        "max_positions_per_sector": 2,
+        "max_sector_exposure_pct": 25.0,
+        "mt5_magic": 202409,
+    }
+    captured = {}
+
+    def fake_order(**kwargs):
+        captured.update(kwargs)
+        return {"success": True, "ticket": 101, "price": 50.0, "volume": 100.0, "message": "ok"}
+
+    with patch.object(paper_trader, "get_paper_config", return_value=cfg), \
+         patch.object(paper_trader, "get_terminal_and_account_status", return_value={"connected": True, "trade_allowed": True, "equity": 100000.0}), \
+         patch.object(paper_trader, "get_open_positions", return_value=[]), \
+         patch("backend.app.services.sector_rotation_service.get_ticker_sector_tailwinds", return_value={"sector_name": "Technology"}), \
+         patch("backend.app.services.macro_tracker.is_market_regime_bullish", return_value=(True, "BULL")), \
+         patch.object(paper_trader, "_get_mt5_live_price", return_value=50.5), \
+         patch.object(paper_trader, "_fetch_real_adv_usd", return_value=50_000_000.0), \
+         patch.object(paper_trader, "send_market_order", side_effect=fake_order):
+        res = paper_trader.execute_single_paper_trade(
+            signal_id=11, ticker="DOC", signal_type="BUY", trigger_price=50.0,
+            target_price=56.0, stop_loss=47.5, conviction_score=0.95,
+            catalyst_type="WAR_RIG_CONVERGENCE", conn=mock_conn,
+        )
+        assert res["success"] is True
+        assert captured["target_usd"] >= 9000.0
+
+    # 4. Stale drift guard rejects & expires >4% runaway setup
+    with patch.object(paper_trader, "get_paper_config", return_value=cfg), \
+         patch.object(paper_trader, "get_terminal_and_account_status", return_value={"connected": True, "trade_allowed": True, "equity": 100000.0}), \
+         patch.object(paper_trader, "get_open_positions", return_value=[]), \
+         patch("backend.app.services.sector_rotation_service.get_ticker_sector_tailwinds", return_value={"sector_name": "Technology"}), \
+         patch("backend.app.services.macro_tracker.is_market_regime_bullish", return_value=(True, "BULL")), \
+         patch.object(paper_trader, "_get_mt5_live_price", return_value=53.0):
+        res_drift = paper_trader.execute_single_paper_trade(
+            signal_id=12, ticker="DOC", signal_type="BUY", trigger_price=50.0,
+            target_price=56.0, stop_loss=47.5, conviction_score=0.95,
+            catalyst_type="WAR_RIG_CONVERGENCE", conn=mock_conn,
+        )
+        assert res_drift["success"] is False
+        assert res_drift["status"] == "STALE_DRIFT_REJECTED"
+
+    # 5. sync_closed_mt5_deals_to_db inserts missing SELL row for broker-closed SL/TP
+    mock_sync_cur = MagicMock()
+    mock_sync_cur.fetchall.return_value = [
+        {
+            "ticker": "AMZN",
+            "entry_price": 257.02,
+            "quantity": 36.0,
+            "entry_time": datetime.now(timezone.utc),
+            "mt5_ticket": 11424231412,
+            "user_id": 1,
+            "strategy_name": "war_rig",
+        }
+    ]
+    mock_sync_conn = MagicMock()
+    mock_sync_conn.cursor.return_value = mock_sync_cur
+    deals = [{
+        "deal_id": 11253998083,
+        "position_id": 11424231412,
+        "ticker": "AMZN",
+        "quantity": 36.0,
+        "exit_price": 258.31,
+        "realized_pnl": 46.44,
+        "net_pnl": 46.44,
+        "exit_reason": "[sl 258.31]",
+        "exit_time": "2026-11-20 02:51:34",
+        "notes": "MT5 Deal #11253998083",
+    }]
+    with patch.object(paper_trader, "get_closed_deals", return_value=deals):
+        cnt = paper_trader.sync_closed_mt5_deals_to_db(magic=202409, open_positions=[], conn=mock_sync_conn)
+        assert cnt == 1
+        insert_call = mock_sync_cur.execute.call_args_list[-1]
+        assert "INSERT INTO" in insert_call.args[0]
+        assert insert_call.args[1][6] == "RATCHET_STOP"
+        assert insert_call.args[1][7] == 46.44

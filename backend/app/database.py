@@ -81,7 +81,7 @@ def _get_pool():
                     user=settings.db_user,
                     password=settings.db_password,
                     connect_timeout=3,
-                    options="-c statement_timeout=30000 -c lock_timeout=5000",
+                    options="-c statement_timeout=30000 -c lock_timeout=5000 -c idle_in_transaction_session_timeout=60000",
                 )
     return _pool
 
@@ -101,7 +101,7 @@ def _get_dict_pool():
                     password=settings.db_password,
                     connect_timeout=3,
                     cursor_factory=RealDictCursor,
-                    options="-c statement_timeout=30000 -c lock_timeout=5000",
+                    options="-c statement_timeout=30000 -c lock_timeout=5000 -c idle_in_transaction_session_timeout=60000",
                 )
     return _dict_pool
 

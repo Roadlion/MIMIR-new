@@ -1,28 +1,19 @@
 # backend/app/sentiment/llm_client.py
+import json
+import time
 import requests
 import logging
-from typing import Dict, List, Optional
+from typing import Dict, Iterator, List, Optional
 from ..config import get_settings
 
 settings = get_settings()
 logger = logging.getLogger(__name__)
 
-def send_chat_completion(
-    messages: List[Dict[str, str]],
-    temperature: float = 0.2,
-    response_format: Optional[Dict] = None,
-    tools: Optional[List[Dict]] = None,
-    return_full_message: bool = False,
-    timeout: int = 60
-) -> str:
-    """
-    Unified LLM router that sends chat completion requests to DeepSeek,
-    with cascading fallbacks to Groq, NVIDIA NIM, and OpenRouter if
-    servers are down or keys are not provided.
-    """
+
+def _get_configured_providers() -> List[Dict]:
+    """Build ordered list of configured LLM providers (primary + fallbacks)."""
     providers = []
 
-    # 1. DeepSeek (Primary)
     if settings.deepseek_api_key:
         providers.append({
             "name": "DeepSeek",
@@ -35,7 +26,6 @@ def send_chat_completion(
             }
         })
 
-    # 2. Groq (Fallback 1)
     if settings.groq_api_key:
         providers.append({
             "name": "Groq",
@@ -48,7 +38,6 @@ def send_chat_completion(
             }
         })
 
-    # 3. NVIDIA NIM (Fallback 2)
     if settings.nvidia_api_key:
         providers.append({
             "name": "NVIDIA NIM",
@@ -61,7 +50,6 @@ def send_chat_completion(
             }
         })
 
-    # 4. OpenRouter (Fallback 3)
     if settings.openrouter_api_key:
         providers.append({
             "name": "OpenRouter",
@@ -78,26 +66,59 @@ def send_chat_completion(
 
     if not providers:
         raise ValueError("No LLM provider keys (DeepSeek, Groq, NVIDIA, OpenRouter) configured in environment.")
+    return providers
 
+
+def _build_payload(
+    provider: Dict,
+    messages: List[Dict[str, str]],
+    temperature: float,
+    response_format: Optional[Dict],
+    tools: Optional[List[Dict]],
+    disable_thinking: bool,
+    stream: bool = False
+) -> Dict:
+    payload: Dict = {
+        "model": provider["model"],
+        "messages": messages,
+        "temperature": temperature
+    }
+    if tools:
+        payload["tools"] = tools
+    if response_format:
+        payload["response_format"] = response_format
+    if disable_thinking and provider["name"] == "DeepSeek":
+        payload["thinking"] = {"type": "disabled"}
+    if stream:
+        payload["stream"] = True
+        if provider["name"] in ("DeepSeek", "Groq", "OpenRouter"):
+            payload["stream_options"] = {"include_usage": True}
+    return payload
+
+
+def send_chat_completion(
+    messages: List[Dict[str, str]],
+    temperature: float = 0.2,
+    response_format: Optional[Dict] = None,
+    tools: Optional[List[Dict]] = None,
+    return_full_message: bool = False,
+    timeout: int = 60,
+    disable_thinking: bool = False
+) -> str:
+    """
+    Unified LLM router that sends chat completion requests to DeepSeek,
+    with cascading fallbacks to Groq, NVIDIA NIM, and OpenRouter if
+    servers are down or keys are not provided.
+    """
+    providers = _get_configured_providers()
     last_error = None
     max_retries_per_provider = 3
 
     for provider in providers:
         logger.info(f"Attempting chat completion via {provider['name']} using model {provider['model']}...")
-        
-        payload = {
-            "model": provider["model"],
-            "messages": messages,
-            "temperature": temperature
-        }
-        
-        if tools:
-            payload["tools"] = tools
-            
-        # Include response_format if specified (and if the provider supports it)
-        # Note: Groq, DeepSeek, OpenRouter generally support JSON Mode via response_format.
-        if response_format:
-            payload["response_format"] = response_format
+        payload = _build_payload(
+            provider, messages, temperature, response_format, tools, disable_thinking, stream=False
+        )
 
         for attempt in range(max_retries_per_provider):
             try:
@@ -113,22 +134,28 @@ def send_chat_completion(
                     timeout=timeout,
                     verify=False
                 )
-                
+
+                if resp.status_code == 400 and "thinking" in payload:
+                    logger.warning(f"[LLM Router] {provider['name']} rejected 'thinking' parameter; retrying without it.")
+                    payload = dict(payload)
+                    payload.pop("thinking", None)
+                    resp = requests.post(url, headers=headers, json=payload, timeout=timeout, verify=False)
+
                 # If invalid API key (401) or forbidden (403), skip retries for this provider
                 if resp.status_code in (401, 403):
                     logger.warning(f"[LLM Router] {provider['name']} returned error status {resp.status_code}: {resp.text[:150]}. Invalid or expired API Key.")
                     last_error = f"{provider['name']} status {resp.status_code}: {resp.text[:150]}"
                     break
-                    
+
                 # If rate limit or server error, log and raise to trigger attempt retry
                 if resp.status_code != 200:
                     logger.warning(f"[LLM Router] {provider['name']} returned error status {resp.status_code} (Attempt {attempt + 1}/{max_retries_per_provider}): {resp.text[:150]}")
                     resp.raise_for_status()
-                    
+
                 data = resp.json()
                 message = data["choices"][0]["message"]
                 content = message.get("content", "")
-                
+
                 # Log token usage and cost
                 try:
                     usage = data.get("usage", {})
@@ -138,7 +165,7 @@ def send_chat_completion(
                         log_api_cost(provider["name"], prompt_t, completion_t)
                 except Exception as ex:
                     logger.warning(f"Failed to log API cost details: {ex}")
-                    
+
                 # Log successful provider and exit fallback loop
                 logger.info(f"[SUCCESS] Completion received from {provider['name']}.")
                 if return_full_message:
@@ -149,12 +176,114 @@ def send_chat_completion(
                 logger.warning(f"[LLM Router] Attempt {attempt + 1}/{max_retries_per_provider} failed for {provider['name']}: {str(e)}")
                 last_error = e
                 if attempt < max_retries_per_provider - 1:
-                    import time
                     time.sleep(1.0 * (attempt + 1))
                 else:
                     logger.warning(f"[LLM Router] Exhausted retries for provider {provider['name']}. Moving to next fallback provider.")
 
     raise RuntimeError(f"All configured LLM providers failed. Last error: {str(last_error)}")
+
+
+def stream_chat_completion(
+    messages: List[Dict[str, str]],
+    temperature: float = 0.2,
+    response_format: Optional[Dict] = None,
+    tools: Optional[List[Dict]] = None,
+    timeout: int = 60,
+    disable_thinking: bool = False
+) -> Iterator[str]:
+    """
+    Streaming variant of send_chat_completion yielding text delta chunks as they arrive.
+    Falls back across providers only if streaming fails before any content chunk is emitted.
+    """
+    providers = _get_configured_providers()
+    last_error = None
+    max_retries_per_provider = 2
+
+    for provider in providers:
+        logger.info(f"Attempting streaming completion via {provider['name']} using model {provider['model']}...")
+        payload = _build_payload(
+            provider, messages, temperature, response_format, tools, disable_thinking, stream=True
+        )
+
+        for attempt in range(max_retries_per_provider):
+            emitted_any = False
+            try:
+                url = f"{provider['base_url']}/chat/completions"
+                headers = dict(provider["headers"])
+                headers["Connection"] = "close"
+
+                resp = requests.post(
+                    url,
+                    headers=headers,
+                    json=payload,
+                    stream=True,
+                    timeout=timeout,
+                    verify=False
+                )
+                try:
+                    if resp.status_code == 400 and ("thinking" in payload or "stream_options" in payload):
+                        payload = dict(payload)
+                        payload.pop("thinking", None)
+                        payload.pop("stream_options", None)
+                        resp.close()
+                        resp = requests.post(
+                            url, headers=headers, json=payload, stream=True, timeout=timeout, verify=False
+                        )
+
+                    if resp.status_code in (401, 403):
+                        last_error = f"{provider['name']} status {resp.status_code}: {resp.text[:150]}"
+                        break
+
+                    if resp.status_code != 200:
+                        logger.warning(f"[LLM Router] Stream {provider['name']} returned {resp.status_code}: {resp.text[:150]}")
+                        resp.raise_for_status()
+
+                    usage_logged = False
+                    for line in resp.iter_lines(chunk_size=1, decode_unicode=True):
+                        if not line or not line.startswith("data: "):
+                            continue
+                        raw_data = line[6:].strip()
+                        if raw_data == "[DONE]":
+                            break
+                        try:
+                            chunk = json.loads(raw_data)
+                        except json.JSONDecodeError:
+                            continue
+
+                        usage = chunk.get("usage")
+                        if usage and not usage_logged:
+                            prompt_t = usage.get("prompt_tokens", 0)
+                            completion_t = usage.get("completion_tokens", 0)
+                            if prompt_t > 0 or completion_t > 0:
+                                usage_logged = True
+                                log_api_cost(provider["name"], prompt_t, completion_t)
+
+                        choices = chunk.get("choices") or []
+                        if not choices:
+                            continue
+                        delta = choices[0].get("delta") or {}
+                        text_piece = delta.get("content")
+                        if text_piece:
+                            emitted_any = True
+                            yield text_piece
+
+                    if emitted_any:
+                        logger.info(f"[SUCCESS] Streaming completion finished from {provider['name']}.")
+                        return
+                    raise RuntimeError(f"Empty stream returned by {provider['name']}")
+                finally:
+                    resp.close()
+
+            except Exception as e:
+                logger.warning(f"[LLM Router] Stream attempt {attempt + 1}/{max_retries_per_provider} failed for {provider['name']}: {e}")
+                last_error = e
+                if emitted_any:
+                    # Do not mix partial output from two providers; propagate after partial emit
+                    raise RuntimeError(f"Stream interrupted mid-response from {provider['name']}: {e}") from e
+                if attempt < max_retries_per_provider - 1:
+                    time.sleep(1.0 * (attempt + 1))
+
+    raise RuntimeError(f"All configured LLM providers failed during streaming. Last error: {last_error}")
 
 def log_api_cost(service_name: str, prompt_tokens: int, completion_tokens: int):
     try:

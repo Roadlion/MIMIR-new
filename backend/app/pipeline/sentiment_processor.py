@@ -1,4 +1,5 @@
 # backend/app/pipeline/sentiment_processor.py
+import time
 import psycopg2
 from psycopg2.extras import execute_values
 from datetime import datetime, timezone, timedelta
@@ -545,20 +546,27 @@ def process_unscored_articles(batch_size: int = 50, max_workers: int = 4) -> int
     Returns total number of inserted asset impacts.
     """
     # --- Get pending articles ---
-    conn = get_db_connection()
-    cur = conn.cursor()
-    cur.execute("""
-        SELECT id, title, summary
-        FROM yggdrasil.mimir_raw_articles
-        WHERE scoring_status = 'pending'
-        ORDER BY published_ts DESC NULLS LAST
-        LIMIT %s
-    """, (batch_size,))
-    articles = cur.fetchall()
+    def _fetch_batch():
+        conn = get_db_connection()
+        cur = conn.cursor()
+        try:
+            cur.execute("""
+                SELECT id, title, summary
+                FROM yggdrasil.mimir_raw_articles
+                WHERE scoring_status = 'pending'
+                ORDER BY published_ts DESC NULLS LAST
+                LIMIT %s
+            """, (batch_size,))
+            rows = cur.fetchall()
+            conn.commit()
+            return rows
+        finally:
+            cur.close()
+            conn.close()
+
+    articles = _run_with_lock_retry(_fetch_batch)
 
     if not articles:
-        cur.close()
-        conn.close()
         print("[MIMIR] No pending articles found.")
         return 0
 
@@ -568,21 +576,27 @@ def process_unscored_articles(batch_size: int = 50, max_workers: int = 4) -> int
     clean_dicts, duplicate_items, noise_items = filter_and_deduplicate_batch(art_dicts)
 
     # Purge noise and duplicates from database queue
-    if noise_items:
-        noise_ids = [item[0] for item in noise_items]
-        cur.execute("UPDATE yggdrasil.mimir_raw_articles SET scoring_status = 'noise' WHERE id = ANY(%s)", (noise_ids,))
-        print(f"[PRE_FILTER] Filtered out {len(noise_ids)} noise/clickbait articles (0 tokens spent).")
-
-    if duplicate_items:
-        dup_ids = [item[0] for item in duplicate_items]
-        cur.execute("UPDATE yggdrasil.mimir_raw_articles SET scoring_status = 'duplicate' WHERE id = ANY(%s)", (dup_ids,))
-        print(f"[PRE_FILTER] Filtered out {len(dup_ids)} duplicate syndicated articles (0 tokens spent).")
-
     if noise_items or duplicate_items:
-        conn.commit()
+        def _purge_filtered():
+            conn = get_db_connection()
+            cur = conn.cursor()
+            try:
+                if noise_items:
+                    noise_ids = [item[0] for item in noise_items]
+                    cur.execute("UPDATE yggdrasil.mimir_raw_articles SET scoring_status = 'noise' WHERE id = ANY(%s)", (noise_ids,))
+                    print(f"[PRE_FILTER] Filtered out {len(noise_ids)} noise/clickbait articles (0 tokens spent).")
 
-    cur.close()
-    conn.close()
+                if duplicate_items:
+                    dup_ids = [item[0] for item in duplicate_items]
+                    cur.execute("UPDATE yggdrasil.mimir_raw_articles SET scoring_status = 'duplicate' WHERE id = ANY(%s)", (dup_ids,))
+                    print(f"[PRE_FILTER] Filtered out {len(dup_ids)} duplicate syndicated articles (0 tokens spent).")
+
+                conn.commit()
+            finally:
+                cur.close()
+                conn.close()
+
+        _run_with_lock_retry(_purge_filtered)
 
     if not clean_dicts:
         print("[PRE_FILTER] All pending articles in batch were noise or duplicates. 0 LLM tokens spent.")
@@ -663,23 +677,44 @@ def reset_article_status(article_id: int):
     print(f"[MIMIR] Article {article_id} reset to 'pending'")
 
 
+def _run_with_lock_retry(fn, max_attempts: int = 4, base_delay: float = 1.5):
+    """Retry a short DB operation if PostgreSQL cancels it due to a transient lock timeout."""
+    for attempt in range(max_attempts):
+        try:
+            return fn()
+        except psycopg2.errors.LockNotAvailable as e:
+            if attempt >= max_attempts - 1:
+                raise
+            wait_s = base_delay * (attempt + 1)
+            print(f"[MIMIR] Transient DB lock contention ({e}); retrying in {wait_s:.1f}s (attempt {attempt + 2}/{max_attempts})...")
+            time.sleep(wait_s)
+
+
 def get_status_counts() -> dict:
-    """Get counts of articles by scoring status."""
-    conn = get_db_connection()
-    cur = conn.cursor()
-    cur.execute("""
-        SELECT scoring_status, COUNT(*) 
-        FROM yggdrasil.mimir_raw_articles 
-        GROUP BY scoring_status
-    """)
-    results = {row[0]: row[1] for row in cur.fetchall()}
-    cur.close()
-    conn.close()
-    return results
+    """Get counts of articles by scoring status (with transient lock-timeout retry)."""
+    def _query():
+        conn = get_db_connection()
+        cur = conn.cursor()
+        try:
+            cur.execute("""
+                SELECT scoring_status, COUNT(*) 
+                FROM yggdrasil.mimir_raw_articles 
+                GROUP BY scoring_status
+            """)
+            results = {row[0]: row[1] for row in cur.fetchall()}
+            conn.commit()
+            return results
+        finally:
+            cur.close()
+            conn.close()
+
+    return _run_with_lock_retry(_query)
+
 
 def run_triage_batch(articles: List[tuple]) -> List[dict]:
     """DEPRECATED: Use triage_pending_articles() local Python triage instead."""
     return []
+
 
 def triage_pending_articles(batch_size: int = 1000) -> int:
     """
@@ -688,22 +723,26 @@ def triage_pending_articles(batch_size: int = 1000) -> int:
     their status to 'pending' (if relevant) or 'ignored' (if not).
     ZERO LLM API COST.
     """
-    conn = get_db_connection()
-    cur = conn.cursor()
-    
-    # Fetch triage_pending articles
-    cur.execute("""
-        SELECT id, title, summary 
-        FROM yggdrasil.mimir_raw_articles 
-        WHERE scoring_status = 'triage_pending'
-        ORDER BY published_ts DESC NULLS LAST
-        LIMIT %s
-    """, (batch_size,))
-    articles = cur.fetchall()
-    
+    def _fetch_pending():
+        conn = get_db_connection()
+        cur = conn.cursor()
+        try:
+            cur.execute("""
+                SELECT id, title, summary 
+                FROM yggdrasil.mimir_raw_articles 
+                WHERE scoring_status = 'triage_pending'
+                ORDER BY published_ts DESC NULLS LAST
+                LIMIT %s
+            """, (batch_size,))
+            rows = cur.fetchall()
+            conn.commit()
+            return rows
+        finally:
+            cur.close()
+            conn.close()
+
+    articles = _run_with_lock_retry(_fetch_pending)
     if not articles:
-        cur.close()
-        conn.close()
         return 0
         
     print(f"[TRIAGE] Triaging {len(articles)} articles locally via Python regex & deduplicator (0 LLM tokens)...")
@@ -736,40 +775,47 @@ def triage_pending_articles(batch_size: int = 1000) -> int:
             relevant_ids.append(aid)
         else:
             ignored_ids.append(aid)
-            
-    if noise_ids:
-        cur.execute("""
-            UPDATE yggdrasil.mimir_raw_articles 
-            SET scoring_status = 'noise' 
-            WHERE id = ANY(%s)
-        """, (noise_ids,))
-        print(f" [TRIAGE] {len(noise_ids)} articles marked as NOISE (clickbait/fluff)")
 
-    if duplicate_ids:
-        cur.execute("""
-            UPDATE yggdrasil.mimir_raw_articles 
-            SET scoring_status = 'duplicate' 
-            WHERE id = ANY(%s)
-        """, (duplicate_ids,))
-        print(f" [TRIAGE] {len(duplicate_ids)} articles marked as DUPLICATE (syndicated wire)")
+    def _apply_updates():
+        conn = get_db_connection()
+        cur = conn.cursor()
+        try:
+            if noise_ids:
+                cur.execute("""
+                    UPDATE yggdrasil.mimir_raw_articles 
+                    SET scoring_status = 'noise' 
+                    WHERE id = ANY(%s)
+                """, (noise_ids,))
+                print(f" [TRIAGE] {len(noise_ids)} articles marked as NOISE (clickbait/fluff)")
 
-    if relevant_ids:
-        cur.execute("""
-            UPDATE yggdrasil.mimir_raw_articles 
-            SET scoring_status = 'pending' 
-            WHERE id = ANY(%s)
-        """, (relevant_ids,))
-        print(f" [TRIAGE] {len(relevant_ids)} articles marked as PENDING (relevant high-signal)")
-        
-    if ignored_ids:
-        cur.execute("""
-            UPDATE yggdrasil.mimir_raw_articles 
-            SET scoring_status = 'ignored' 
-            WHERE id = ANY(%s)
-        """, (ignored_ids,))
-        print(f" [TRIAGE] {len(ignored_ids)} articles marked as IGNORED (not relevant)")
-        
-    conn.commit()
-    cur.close()
-    conn.close()
+            if duplicate_ids:
+                cur.execute("""
+                    UPDATE yggdrasil.mimir_raw_articles 
+                    SET scoring_status = 'duplicate' 
+                    WHERE id = ANY(%s)
+                """, (duplicate_ids,))
+                print(f" [TRIAGE] {len(duplicate_ids)} articles marked as DUPLICATE (syndicated wire)")
+
+            if relevant_ids:
+                cur.execute("""
+                    UPDATE yggdrasil.mimir_raw_articles 
+                    SET scoring_status = 'pending' 
+                    WHERE id = ANY(%s)
+                """, (relevant_ids,))
+                print(f" [TRIAGE] {len(relevant_ids)} articles marked as PENDING (relevant high-signal)")
+                
+            if ignored_ids:
+                cur.execute("""
+                    UPDATE yggdrasil.mimir_raw_articles 
+                    SET scoring_status = 'ignored' 
+                    WHERE id = ANY(%s)
+                """, (ignored_ids,))
+                print(f" [TRIAGE] {len(ignored_ids)} articles marked as IGNORED (not relevant)")
+                
+            conn.commit()
+        finally:
+            cur.close()
+            conn.close()
+
+    _run_with_lock_retry(_apply_updates)
     return len(articles)

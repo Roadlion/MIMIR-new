@@ -27,6 +27,15 @@ MAX_TRADES_PER_TICKER_24H = 1       # Strictly 1 entry per symbol per 24-hour wi
 MAX_SPREAD_RATIO = 0.0005           # Max 0.05% (5.0 basis points) ask-bid spread
 
 
+def _row_val(row: Any, idx: int, key: str, default: Any = None) -> Any:
+    """Extracts a column uniformly from either a RealDictRow/dict or a tuple cursor row."""
+    if row is None:
+        return default
+    if isinstance(row, dict):
+        return row.get(key, default)
+    return row[idx]
+
+
 def get_daily_portfolio_pnl(conn=None) -> Dict[str, Any]:
     """
     Computes today's net realized + floating PnL from MT5 or the database.
@@ -70,12 +79,12 @@ def get_daily_portfolio_pnl(conn=None) -> Dict[str, Any]:
         try:
             cur = conn.cursor()
             cur.execute(f"""
-                SELECT COALESCE(SUM(realized_pnl), 0)
+                SELECT COALESCE(SUM(realized_pnl), 0) AS realized_today
                 FROM {settings.mimir_schema}.mimir_paper_trade_log
                 WHERE exit_time >= %s
             """, (today_start_utc,))
             row = cur.fetchone()
-            realized_today = float(row[0]) if row else 0.0
+            realized_today = float(_row_val(row, 0, "realized_today", 0.0) or 0.0)
             cur.close()
         except Exception as db_err:
             logger.warning(f"[RISK_SENTINEL] DB PnL lookup error: {db_err}")
@@ -122,7 +131,11 @@ def is_circuit_breaker_active(conn=None) -> Tuple[bool, str]:
         """, (today_start_utc,))
         row = cur.fetchone()
         if row:
-            msg = f"Circuit breaker ACTIVE (tripped at {row[4].strftime('%H:%M:%S UTC')}: Loss ${float(row[2]):,.2f} / {float(row[3]):.2f}%). Trading halted."
+            tripped_at = _row_val(row, 4, "tripped_at")
+            loss_usd = float(_row_val(row, 2, "daily_loss_usd", 0.0) or 0.0)
+            loss_pct = float(_row_val(row, 3, "daily_loss_pct", 0.0) or 0.0)
+            ts_str = tripped_at.strftime('%H:%M:%S UTC') if hasattr(tripped_at, "strftime") else str(tripped_at)
+            msg = f"Circuit breaker ACTIVE (tripped at {ts_str}: Loss ${loss_usd:,.2f} / {loss_pct:.2f}%). Trading halted."
             return True, msg
 
         # 2. Check live today's PnL against limit
@@ -192,22 +205,22 @@ def check_trade_pacing_and_rate_limits(ticker: str, conn=None) -> Tuple[bool, st
 
         # 1. Total fund entries today
         cur.execute(f"""
-            SELECT COUNT(*) 
+            SELECT COUNT(*) AS cnt
             FROM {settings.mimir_schema}.mimir_paper_trade_log
             WHERE entry_time >= %s AND action = 'BUY'
         """, (today_start_utc,))
-        total_today = cur.fetchone()[0]
+        total_today = int(_row_val(cur.fetchone(), 0, "cnt", 0) or 0)
 
         if total_today >= MAX_TRADES_PER_DAY:
             return False, f"Fund daily trade limit reached ({total_today}/{MAX_TRADES_PER_DAY} entries today). Pacing active."
 
         # 2. Ticker 24-hour debounce check
         cur.execute(f"""
-            SELECT COUNT(*) 
+            SELECT COUNT(*) AS cnt
             FROM {settings.mimir_schema}.mimir_paper_trade_log
             WHERE ticker = %s AND entry_time >= %s AND action = 'BUY'
         """, (ticker.strip().upper(), one_day_ago_utc))
-        ticker_recent = cur.fetchone()[0]
+        ticker_recent = int(_row_val(cur.fetchone(), 0, "cnt", 0) or 0)
 
         if ticker_recent >= MAX_TRADES_PER_TICKER_24H:
             return False, f"Ticker {ticker} already entered within past 24 hours ({ticker_recent}/{MAX_TRADES_PER_TICKER_24H}). Debounce active."

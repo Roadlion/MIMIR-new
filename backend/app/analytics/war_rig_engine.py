@@ -115,8 +115,8 @@ def calculate_war_rig_execution_bounds(
     """
     Computes institutional asymmetric execution bounds:
     - Trigger: Last close
-    - Stop Loss: 1.5x ATR downside (tight invalidation, 4.0% - 6.5%)
-    - Target: 3.0x ATR upside (home run projection, 12.0% - 25.0%)
+    - Stop Loss: 1.35x ATR downside (tight invalidation, 3.0% - 5.5%)
+    - Target: 2.5x ATR upside (realistic swing projection, 8.0% - 16.0%)
     - Guaranteed minimum R/R >= 2.5:1
     Returns: (trigger_price, target_price, stop_loss, risk_reward_ratio)
     """
@@ -140,9 +140,9 @@ def calculate_war_rig_execution_bounds(
     if math.isnan(atr) or atr <= 0:
         atr = last_close * 0.03
 
-    # Institutional Asymmetry: 1.5x ATR SL, 3.0x ATR TP
-    sl_dist = max(0.038 * last_close, min(0.065 * last_close, 1.5 * atr))
-    tp_dist = max(0.120 * last_close, min(0.250 * last_close, 3.0 * atr))
+    # Institutional Asymmetry: 1.35x ATR SL (3.0%-5.5%), 2.5x ATR TP (8.0%-16.0%)
+    sl_dist = max(0.030 * last_close, min(0.055 * last_close, 1.35 * atr))
+    tp_dist = max(0.080 * last_close, min(0.160 * last_close, 2.5 * atr))
     tp_dist = max(tp_dist, sl_dist * MINIMUM_RR_RATIO)
 
     stop_loss = round(last_close - sl_dist, 2)
@@ -347,21 +347,34 @@ class WarRigEngine:
                     details["sector_thesis"] += f" (+{stock_5d:.1f}% Ticker Leader Outperformance)"
 
             # Catalyst Overdrive Safety Floor (Idiosyncratic Alpha Protection)
-            # If the ticker has an impending Tier 1 Pre-Earnings Beat (2-14d),
-            # ensure minor tracking noise doesn't zero out idiosyncratic alpha (guarantees 15.0 pts if rs_5d > -2.5%)
+            # Only protect Cylinder 1 when impending Pre-Earnings (2-14d) has positive 7d sentiment (>= +0.15)
+            # or strong fundamental EPS growth (> 10%), preventing zero-news earnings from inflating conviction.
             if score < 15.0 and rs_5d > -2.5:
                 try:
                     c_cur = db.cursor()
                     c_cur.execute(f"""
-                        SELECT 1 FROM {settings.mimir_schema}.mimir_earnings_calendar
-                        WHERE ticker = %s 
-                          AND earnings_date >= %s + INTERVAL '2 days'
-                          AND earnings_date <= %s + INTERVAL '14 days'
+                        SELECT 1 FROM {settings.mimir_schema}.mimir_earnings_calendar ec
+                        LEFT JOIN {settings.mimir_schema}.mimir_asset_fundamentals af ON ec.ticker = af.ticker
+                        WHERE ec.ticker = %s 
+                          AND ec.earnings_date >= %s + INTERVAL '2 days'
+                          AND ec.earnings_date <= %s + INTERVAL '14 days'
+                          AND (
+                              COALESCE(af.eps_growth, 0) > 0.10
+                              OR EXISTS (
+                                  SELECT 1 FROM {settings.mimir_schema}.mimir_sentiment_impacts si
+                                  JOIN {settings.mimir_schema}.mimir_raw_articles a ON si.article_id = a.id
+                                  WHERE si.ticker = ec.ticker
+                                    AND (a.published_ts AT TIME ZONE 'UTC')::date >= %s - INTERVAL '7 days'
+                                    AND (a.published_ts AT TIME ZONE 'UTC')::date <= %s
+                                  GROUP BY si.ticker
+                                  HAVING AVG(si.sentiment_score) >= 0.15
+                              )
+                          )
                         LIMIT 1
-                    """, (ticker.strip().upper(), eval_date, eval_date))
+                    """, (ticker.strip().upper(), eval_date, eval_date, eval_date, eval_date))
                     if c_cur.fetchone():
                         score = 15.0
-                        details["sector_thesis"] += " (Catalyst Overdrive: Pre-Earnings Alpha Floor 15pts Applied)"
+                        details["sector_thesis"] += " (Catalyst Overdrive: Confirmed Pre-Earnings Alpha Floor 15pts)"
                     c_cur.close()
                 except Exception:
                     try:
@@ -483,6 +496,12 @@ class WarRigEngine:
                 valuation = str(fund_row[2]) if fund_row and fund_row[2] is not None else "FAIRLY_VALUED"
 
                 # Turbo A Score Calculation:
+                # Require real confirmation (7d avg sentiment >= 0.15 with articles, or EPS growth > 10%).
+                # Unconfirmed calendar-only entries are capped and cannot fire Turbo A standalone.
+                has_sent_confirm = (art_count > 0 and avg_sent >= 0.15)
+                has_eps_confirm = (eps_growth is not None and eps_growth > 0.10)
+                has_pre_earnings_confirm = has_sent_confirm or has_eps_confirm
+
                 # Base for entering the sweet spot window
                 if 3 <= days_until <= 10:
                     turbo_a_score = 18.0
@@ -512,12 +531,15 @@ class WarRigEngine:
                     # Severe retail volatility bubble: penalize equity long momentum to prevent IV crush trap
                     turbo_a_score = max(6.0, turbo_a_score - 10.0)
                     logger.info(f"[WAR_RIG IHMR] {ticker} flagged as IV_CRUSH_HAZARD (IHMR={ihmr:.2f}). Long equity penalized.")
-                elif ihmr_status == "UNDERPRICED_CATALYST":
-                    # Options market is sleeping on catalyst: award underpriced catalyst bonus
+                elif ihmr_status == "UNDERPRICED_CATALYST" and has_pre_earnings_confirm:
+                    # Options market is sleeping on confirmed catalyst: award underpriced catalyst bonus
                     turbo_a_score = min(38.0, turbo_a_score + 8.0)
                     logger.info(f"[WAR_RIG IHMR] {ticker} awarded UNDERPRICED_CATALYST bonus (IHMR={ihmr:.2f}).")
 
-                details["turbo_a_active"] = True
+                if not has_pre_earnings_confirm:
+                    turbo_a_score = min(turbo_a_score, 8.0)
+
+                details["turbo_a_active"] = bool(has_pre_earnings_confirm)
                 details["pre_earnings"] = {
                     "earnings_date": earn_date.strftime('%Y-%m-%d'),
                     "earnings_time": earn_time or "TNS",
@@ -855,7 +877,7 @@ class WarRigEngine:
         downside_pct = round((1.0 - (stop_loss / trigger_price)) * 100.0, 1)
 
         # HARD ASYMMETRY GATEKEEPER
-        is_asymmetric = (rr_ratio >= MINIMUM_RR_RATIO) and (upside_pct >= 10.0)
+        is_asymmetric = (rr_ratio >= MINIMUM_RR_RATIO) and (upside_pct >= 7.5)
 
         details = {
             "current_price": trigger_price,
@@ -903,6 +925,11 @@ class WarRigEngine:
         # Fetch historical daily prices strictly <= as_of_date
         df_prices = get_ticker_historical_prices(ticker, as_of_date=as_of_date, days=90, conn=db)
         if df_prices.empty or len(df_prices) < 20:
+            return None
+
+        # Institutional Price Floor: Reject sub-$5 penny stocks across ALL universe sources
+        last_close = float(df_prices["close"].iloc[-1])
+        if last_close < 5.0:
             return None
 
         # Cylinder 1: Macro & Sector Inflow (Max 25 pts)
@@ -1143,6 +1170,8 @@ def run_war_rig_scan(conn=None, top_n: int = 10) -> List[Dict[str, Any]]:
         # Purge toxic illiquid symbols, crypto, OTC, and foreign assets
         candidate_tickers = {t for t in candidate_tickers if is_us_stock(t)}
         logger.info(f"[WAR_RIG] Scanning filtered universe of {len(candidate_tickers)} liquid US candidates through the unified crankshaft...")
+        if close_conn:
+            conn.commit()
 
         for ticker in candidate_tickers:
             # Check duplicate signals in last 24 hours
@@ -1154,9 +1183,14 @@ def run_war_rig_scan(conn=None, top_n: int = 10) -> List[Dict[str, Any]]:
                 LIMIT 1
             """, (ticker,))
             if cur.fetchone():
+                if close_conn:
+                    conn.commit()
                 continue
 
             sig = war_rig.evaluate_war_rig_candidate(ticker, conn=conn)
+            if close_conn and not sig:
+                # Release read locks promptly between tickers instead of holding one 10-minute transaction
+                conn.commit()
             if sig:
                 # Insert into database
                 cur.execute(f"""

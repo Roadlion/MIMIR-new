@@ -17,6 +17,7 @@ sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from backend.app.database import get_db_connection
 from backend.app.config import get_settings
+from backend.app.routers.prices import DEFAULT_TICKERS
 from backend.app.services.process_manager import record_pid, apply_low_process_priority
 from psycopg2.extras import execute_values
 
@@ -65,39 +66,45 @@ def get_db_tickers():
     conn = get_db_connection()
     try:
         cur = conn.cursor()
-        
-        # Get from dynamic tickers
-        cur.execute(f"SELECT DISTINCT ticker FROM {settings.mimir_schema}.mimir_dynamic_tickers WHERE ticker IS NOT NULL")
-        dynamic = [r[0] for r in cur.fetchall()]
-        
-        # Get from recent sentiment impacts (last 7 days)
+
+        # Get from recent high-signal sentiment impacts (last 24 hours, capped for 1-minute cycle budget)
         cur.execute(f"""
-            SELECT DISTINCT ticker FROM {settings.mimir_schema}.mimir_sentiment_impacts 
-            WHERE ticker IS NOT NULL AND created_at >= NOW() - INTERVAL '7 days'
+            SELECT ticker FROM (
+                SELECT DISTINCT ticker, MAX(created_at) AS latest_at
+                FROM {settings.mimir_schema}.mimir_sentiment_impacts
+                WHERE ticker IS NOT NULL AND created_at >= NOW() - INTERVAL '24 hours'
+                GROUP BY ticker
+                ORDER BY latest_at DESC
+                LIMIT 150
+            ) t
         """)
         sentiment = [r[0] for r in cur.fetchall()]
-        
+
         # Get from portfolio
         cur.execute(f"SELECT DISTINCT ticker FROM {settings.mimir_schema}.mimir_portfolio WHERE ticker IS NOT NULL")
         portfolio = [r[0] for r in cur.fetchall()]
-        
+
         # Merge and filter valid candidates
-        all_tickers = [tk.strip().upper() for tk in set(dynamic + sentiment + portfolio) if is_mt5_candidate(tk)]
-        
+        all_tickers = [
+            tk.strip().upper()
+            for tk in set(list(DEFAULT_TICKERS) + sentiment + portfolio)
+            if is_mt5_candidate(tk)
+        ]
+
         # Ensure core equities and crypto are present
         core = [
-            "NVDA", "AAPL", "GOOGL", "MSFT", "AMZN", 
-            "AVGO", "META", "TSLA", "MU", "BRK.B", 
-            "LLY", "JPM", "WMT", "AMD", "V", 
-            "JNJ", "XOM", "INTC", "MA", "AMAT", 
-            "CSCO", "LRCX", "ABBV", "CAT", "BAC", 
-            "COST", "UNH", "GE", "ORCL", "CVX", 
-            "MS", "KO", "PG", "HD", "GS", 
-            "PLTR", "NFLX", "KLAC", "MRK", "DELL", 
-            "PANW", "GEV", "TXN", "AXP", "LIN", 
+            "NVDA", "AAPL", "GOOGL", "MSFT", "AMZN",
+            "AVGO", "META", "TSLA", "MU", "BRK.B",
+            "LLY", "JPM", "WMT", "AMD", "V",
+            "JNJ", "XOM", "INTC", "MA", "AMAT",
+            "CSCO", "LRCX", "ABBV", "CAT", "BAC",
+            "COST", "UNH", "GE", "ORCL", "CVX",
+            "MS", "KO", "PG", "HD", "GS",
+            "PLTR", "NFLX", "KLAC", "MRK", "DELL",
+            "PANW", "GEV", "TXN", "AXP", "LIN",
             "ANET", "C", "CRWD", "IBM", "TMUS", "BTCUSD"
         ]
-        return list(set(all_tickers + core))
+        return sorted(set(all_tickers + core))
     finally:
         conn.close()
 
@@ -308,9 +315,15 @@ def fetch_and_log():
                         conn.close()
                     except Exception:
                         pass
-                if "deadlock" in str(e).lower() and attempt < max_retries - 1:
-                    time.sleep(0.2 * (attempt + 1))
-                    print(f"[DB RETRY] Deadlock detected, retrying batch insert (attempt {attempt + 2}/{max_retries})...")
+                err_lower = str(e).lower()
+                is_transient_lock = (
+                    "deadlock" in err_lower
+                    or "lock timeout" in err_lower
+                    or "canceling statement" in err_lower
+                )
+                if is_transient_lock and attempt < max_retries - 1:
+                    time.sleep(0.5 * (attempt + 1))
+                    print(f"[DB RETRY] Transient lock contention, retrying batch insert (attempt {attempt + 2}/{max_retries})...")
                 else:
                     print(f"[DB ERROR] {e}")
                     break
@@ -328,7 +341,6 @@ def main():
     for symbol in symbols:
         resolved = resolve_broker_symbol(symbol)
         if resolved:
-            print(f"[SYMBOL OK] Active and tracking: {symbol} (Broker symbol: {resolved})")
             if resolved not in active_symbols:
                 active_symbols.append(resolved)
             symbol_map[resolved] = symbol
@@ -338,7 +350,7 @@ def main():
         mt5.shutdown()
         sys.exit(1)
 
-    print(f"[INFO] Successfully resolved {len(active_symbols)} active broker symbols.")
+    print(f"[INFO] Successfully resolved {len(active_symbols)}/{len(symbols)} active broker symbols.")
 
     # --- 3. Run Instantly First ---
     print("\n[STARTING] Pulling initial batch immediately...")

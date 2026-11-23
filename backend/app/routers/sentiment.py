@@ -16,6 +16,8 @@ logger = logging.getLogger(__name__)
 
 # In-memory cache for /summary endpoint: (days, region, country) -> (timestamp, response_data)
 _summary_cache = {}
+# In-memory cache for /assets endpoint: days -> (timestamp, response_data)
+_assets_cache = {}
 CACHE_TTL_SECONDS = 300  # ponytail: matches 5-min scrape cycle, was 60s
 
 
@@ -109,12 +111,9 @@ def get_sentiment_summary(
         if now - ts < CACHE_TTL_SECONDS:
             return cached_data
 
-    conn = get_db_connection_dict()
-    cur = conn.cursor()
-    
     # 1. Main summary stats query
-    where_clauses = ["a.published_ts > NOW() - INTERVAL '%s days'"]
-    params = [days]
+    where_clauses = ["a.published_ts > NOW() - (%s * INTERVAL '1 day')"]
+    params = [days, days]
     
     if country:
         where_clauses.append("si.country = %s")
@@ -134,23 +133,22 @@ def get_sentiment_summary(
             COUNT(si.article_id) FILTER (WHERE si.direction = 'bearish') AS bearish_count,
             COUNT(si.article_id) FILTER (WHERE si.direction = 'neutral') AS neutral_count
         FROM {settings.mimir_schema}.mimir_raw_articles a
-        {join_type} {settings.mimir_schema}.mimir_sentiment_impacts si ON a.id = si.article_id
+        {join_type} {settings.mimir_schema}.mimir_sentiment_impacts si
+          ON a.id = si.article_id
+         AND si.created_at > NOW() - (%s * INTERVAL '1 day') - INTERVAL '1 day'
         WHERE {where_str}
     """
     
-    cur.execute(query1, tuple(params))
-    result = cur.fetchone()
-    
     # 2. Top mover query (Optimized to pre-filter by active tickers)
     filter_clause = ""
-    mover_params = [days, days, days]
+    mover_params = [days, days, days, days, days]
     
     if country:
         filter_clause = "AND si.country = %s"
-        mover_params = [days, country, days, days, country]
+        mover_params = [days, days, country, days, days, days, country]
     elif region:
         filter_clause = "AND si.region = %s"
-        mover_params = [days, region, days, days, region]
+        mover_params = [days, days, region, days, days, days, region]
         
     query2 = f"""
         WITH sentiment_24h AS (
@@ -161,7 +159,8 @@ def get_sentiment_summary(
                 COUNT(DISTINCT a.id) AS article_count
             FROM {settings.mimir_schema}.mimir_raw_articles a
             JOIN {settings.mimir_schema}.mimir_sentiment_impacts si ON a.id = si.article_id
-            WHERE a.published_ts > NOW() - INTERVAL '%s days'
+            WHERE a.published_ts > NOW() - (%s * INTERVAL '1 day')
+              AND si.created_at > NOW() - (%s * INTERVAL '1 day') - INTERVAL '1 day'
               {filter_clause}
             GROUP BY si.asset_name, si.ticker
         ),
@@ -181,8 +180,9 @@ def get_sentiment_summary(
                 AVG(si.sentiment_score) AS prev_sentiment
             FROM {settings.mimir_schema}.mimir_raw_articles a
             JOIN {settings.mimir_schema}.mimir_sentiment_impacts si ON a.id = si.article_id
-            WHERE a.published_ts > NOW() - INTERVAL '%s days' * 2
-              AND a.published_ts <= NOW() - INTERVAL '%s days'
+            WHERE a.published_ts > NOW() - (%s * INTERVAL '2 days')
+              AND a.published_ts <= NOW() - (%s * INTERVAL '1 day')
+              AND si.created_at > NOW() - (%s * INTERVAL '2 days') - INTERVAL '1 day'
               {filter_clause}
             GROUP BY si.asset_name
         )
@@ -207,8 +207,12 @@ def get_sentiment_summary(
         LIMIT 1
     """
     
-    cur.execute(query2, tuple(mover_params))
-    top_mover = cur.fetchone()
+    with get_db_connection_dict() as conn:
+        with conn.cursor() as cur:
+            cur.execute(query1, tuple(params))
+            result = cur.fetchone()
+            cur.execute(query2, tuple(mover_params))
+            top_mover = cur.fetchone()
     
     top_mover_sentiment_change = 0.0
     if top_mover:
@@ -216,9 +220,6 @@ def get_sentiment_summary(
         top_mover_sentiment_change = float(top_mover.get("sentiment_change_percent") or 0.0)
     else:
         print(f"[SUMMARY] No Top Mover Found for {'region='+region if region else ('country='+country if country else 'global')}")
-        
-    cur.close()
-    conn.close()
     
     response_data = {
         "total_articles": result.get("total_articles", 0) if result else 0,
@@ -325,27 +326,30 @@ def get_asset_sentiment(
 
 
 @router.get("/assets")
-def get_available_assets():
-    """Get all distinct assets (name + ticker) from sentiment impacts table."""
-    conn = get_db_connection_dict()
-    cur = conn.cursor()
-    
-    cur.execute(f"""
-        SELECT 
-            asset_name,
-            ticker,
-            COUNT(*) AS mention_count
-        FROM {settings.mimir_schema}.mimir_sentiment_impacts
-        WHERE ticker IS NOT NULL AND ticker != ''
-        GROUP BY asset_name, ticker
-        ORDER BY mention_count DESC, asset_name ASC
-    """)
-    
-    results = cur.fetchall()
-    cur.close()
-    conn.close()
-    
-    return {
+def get_available_assets(days: int = Query(30, ge=1, le=365)):
+    """Get distinct assets (name + ticker) from recent sentiment impacts."""
+    now = time.time()
+    cached = _assets_cache.get(days)
+    if cached and (now - cached[0] < CACHE_TTL_SECONDS):
+        return cached[1]
+
+    with get_db_connection_dict() as conn:
+        with conn.cursor() as cur:
+            cur.execute(f"""
+                SELECT
+                    asset_name,
+                    ticker,
+                    COUNT(*) AS mention_count
+                FROM {settings.mimir_schema}.mimir_sentiment_impacts
+                WHERE ticker IS NOT NULL
+                  AND ticker != ''
+                  AND created_at > NOW() - (%s * INTERVAL '1 day')
+                GROUP BY asset_name, ticker
+                ORDER BY mention_count DESC, asset_name ASC
+            """, (days,))
+            results = cur.fetchall()
+
+    payload = {
         "assets": [
             {
                 "name": r.get("asset_name"),
@@ -355,6 +359,8 @@ def get_available_assets():
             for r in results
         ]
     }
+    _assets_cache[days] = (now, payload)
+    return payload
 
 
 @router.get("/ticker-sentiments")

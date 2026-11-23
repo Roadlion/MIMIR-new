@@ -520,8 +520,21 @@ async def start_earnings_calendar_loop():
             tickers = set(DEFAULT_TICKERS)
             try:
                 cur.execute(
-                    f"SELECT DISTINCT ticker FROM {settings.mimir_schema}.mimir_dynamic_tickers "
+                    f"SELECT DISTINCT ticker FROM {settings.mimir_schema}.mimir_portfolio "
                     f"WHERE ticker IS NOT NULL"
+                )
+                for row in cur.fetchall():
+                    tickers.add(row[0].strip().upper())
+                cur.execute(
+                    f"SELECT DISTINCT ticker FROM {settings.mimir_schema}.mimir_trade_signals "
+                    f"WHERE ticker IS NOT NULL AND created_at >= NOW() - INTERVAL '14 days'"
+                )
+                for row in cur.fetchall():
+                    tickers.add(row[0].strip().upper())
+                cur.execute(
+                    f"SELECT DISTINCT ticker FROM {settings.mimir_schema}.mimir_sentiment_impacts "
+                    f"WHERE ticker IS NOT NULL AND created_at >= NOW() - INTERVAL '7 days' "
+                    f"LIMIT 150"
                 )
                 for row in cur.fetchall():
                     tickers.add(row[0].strip().upper())

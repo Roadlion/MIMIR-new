@@ -184,18 +184,20 @@ APU_PAIRS = [
 ]
 
 
-def _ensure_pair_database_records():
-    """Ensure all APU pairs exist in mimir_niche_assets to prevent foreign key errors."""
+def _ensure_pair_database_records(pairs=None):
+    """Ensure all APU and dynamic pairs exist in mimir_niche_assets to prevent foreign key errors."""
+    target_pairs = pairs if pairs is not None else APU_PAIRS
     try:
         conn = get_db_connection()
         cur = conn.cursor()
-        for p in APU_PAIRS:
+        for p in target_pairs:
+            cluster = p.get("cluster", "DYNAMIC_PAIR")
             for sym in (p["ticker1"], p["ticker2"]):
                 cur.execute(f"""
                     INSERT INTO {settings.mimir_schema}.mimir_niche_assets (ticker, name, asset_class, exchange)
                     VALUES (%s, %s, %s, %s)
                     ON CONFLICT (ticker) DO NOTHING
-                """, (sym, sym, p["cluster"], "MT5/GLOBAL"))
+                """, (sym, sym, cluster, "MT5/GLOBAL"))
         conn.commit()
         cur.close()
         conn.close()
@@ -567,6 +569,14 @@ class StatArbAPU:
         try:
             dynamic_pairs = cls.discover_dynamic_pairs(conn=conn, max_pairs=10)
             all_pairs = list(APU_PAIRS) + dynamic_pairs
+            for p in dynamic_pairs:
+                cluster = p.get("cluster", "DYNAMIC_PAIR")
+                for sym in (p["ticker1"], p["ticker2"]):
+                    cur.execute(f"""
+                        INSERT INTO {settings.mimir_schema}.mimir_niche_assets (ticker, name, asset_class, exchange)
+                        VALUES (%s, %s, %s, %s)
+                        ON CONFLICT (ticker) DO NOTHING
+                    """, (sym, sym, cluster, "MT5/GLOBAL"))
 
             for pair in all_pairs:
                 opp = cls.evaluate_pair(pair, sentiment_map, war_rig_signals)

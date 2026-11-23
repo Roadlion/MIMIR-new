@@ -112,8 +112,17 @@ def listen_to_price_updates():
     print("[LIVE DAEMON] Initialized Python In-Memory Sliding Window Cache (100min capacity).")
 
     while _running:
+        conn = None
+        cur = None
         try:
-            conn = get_db_connection()._conn
+            conn = psycopg2.connect(
+                host=settings.db_host,
+                port=settings.db_port,
+                dbname=settings.db_name,
+                user=settings.db_user,
+                password=settings.db_password,
+                connect_timeout=5,
+            )
             conn.set_isolation_level(psycopg2.extensions.ISOLATION_LEVEL_AUTOCOMMIT)
             cur = conn.cursor()
             cur.execute("LISTEN price_updates;")
@@ -139,8 +148,10 @@ def listen_to_price_updates():
             time.sleep(10)
         finally:
             try:
-                cur.close()
-                conn.close()
+                if cur is not None:
+                    cur.close()
+                if conn is not None:
+                    conn.close()
             except Exception:
                 pass
 

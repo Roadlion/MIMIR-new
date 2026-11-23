@@ -617,6 +617,9 @@
                         <span id="adviceFreshnessBadge" class="hidden text-[10px] font-mono px-2 py-0.5 rounded border border-emerald-500/30 bg-emerald-500/10 text-emerald-400">
                             <i class="fas fa-bolt mr-1"></i> Live
                         </span>
+                        <span id="aiStreamingBadge" class="hidden text-[10px] font-mono px-2 py-0.5 rounded border border-[#ffd700]/40 bg-[#ffd700]/10 text-[#ffd700] animate-pulse">
+                            <i class="fas fa-circle text-[7px] mr-1"></i> Streaming
+                        </span>
                     </div>
                     <button id="refreshAdviceBtn" class="text-xs text-[#ffd700] hover:text-[#cca300] border border-[#ffd700]/20 hover:border-[#ffd700]/60 px-2.5 py-1 rounded transition-all font-mono flex items-center gap-1.5">
                         <i class="fas fa-sync-alt mr-1"></i> Re-generate
@@ -627,7 +630,7 @@
                     <!-- Loading State -->
                     <div id="aiLoading" class="hidden flex-grow flex flex-col items-center justify-center py-12 text-center">
                         <div class="w-8 h-8 border-3 border-[#ffd700] border-t-transparent rounded-full animate-spin mb-4"></div>
-                        <div class="text-xs font-mono text-[#ffd700] animate-pulse">MIMIR is consulting the well...</div>
+                        <div id="aiLoadingStatus" class="text-xs font-mono text-[#ffd700] animate-pulse">MIMIR is consulting the well...</div>
                         <div class="text-[10px] font-mono text-[#4A6A70] mt-2 max-w-[280px]">Synthesizing War Rig 3-cylinder convergence, technical microstructure, and catalyst provenance...</div>
                     </div>
 
@@ -953,6 +956,8 @@
     function sanitizeAdvice(html) {
         if (!html) return "";
         return html
+            .replace(/^```[a-zA-Z]*\s*/i, "")
+            .replace(/\s*```$/i, "")
             .replace(/<style[^>]*>[\s\S]*?<\/style>/gi, "")
             .replace(/<script[^>]*>[\s\S]*?<\/script>/gi, "")
             .replace(/<link[^>]*rel=["']stylesheet["'][^>]*>/gi, "")
@@ -963,6 +968,7 @@
     const ledgerPageSize = 10;
     let cachedHoldings = {};
     let cachedAdvice = sanitizeAdvice(localStorage.getItem("mimir_portfolio_advice"));
+    let activeAdviceSource = null;
     let portfolioChartInstance = null;
     window.portfolioLogos = {};
 
@@ -1258,15 +1264,49 @@
     }
 
     function invalidateAdviceCache() {
+        if (activeAdviceSource) {
+            activeAdviceSource.close();
+            activeAdviceSource = null;
+        }
         localStorage.removeItem("mimir_portfolio_advice");
         localStorage.removeItem("mimir_portfolio_advice_ts");
         cachedAdvice = null;
         const content = document.getElementById("aiContent");
         const empty = document.getElementById("aiEmpty");
         const badge = document.getElementById("adviceFreshnessBadge");
+        const streamBadge = document.getElementById("aiStreamingBadge");
         if (content) content.classList.add("hidden");
         if (empty) empty.classList.remove("hidden");
         if (badge) badge.classList.add("hidden");
+        if (streamBadge) streamBadge.classList.add("hidden");
+    }
+
+    async function fallbackFetchAdvice(force) {
+        const loading = document.getElementById("aiLoading");
+        const content = document.getElementById("aiContent");
+        const streamBadge = document.getElementById("aiStreamingBadge");
+        try {
+            const url = force ? "/api/v1/portfolio/advice" : "/api/v1/portfolio/advice?use_cache=true";
+            const res = await fetch(url);
+            if (!res.ok) throw new Error("Advice generation failed");
+            const data = await res.json();
+
+            const cleanAdvice = sanitizeAdvice(data.advice);
+            const genTs = data.generated_at ? Date.parse(data.generated_at) : Date.now();
+            cachedAdvice = cleanAdvice;
+            localStorage.setItem("mimir_portfolio_advice", cleanAdvice);
+            localStorage.setItem("mimir_portfolio_advice_ts", String(Number.isFinite(genTs) ? genTs : Date.now()));
+            content.innerHTML = cleanAdvice;
+            loading.classList.add("hidden");
+            if (streamBadge) streamBadge.classList.add("hidden");
+            content.classList.remove("hidden");
+            updateAdviceFreshnessBadge();
+        } catch (err) {
+            content.innerHTML = `<p class="text-[#FF5252]">Error: ${err.message}</p>`;
+            loading.classList.add("hidden");
+            if (streamBadge) streamBadge.classList.add("hidden");
+            content.classList.remove("hidden");
+        }
     }
 
     async function generateAdvice(force = false) {
@@ -1275,11 +1315,13 @@
         if (contentAI.classList.contains("hidden")) {
             switchTab("ai");
         }
-        
+
         const loading = document.getElementById("aiLoading");
+        const loadingStatus = document.getElementById("aiLoadingStatus");
         const empty = document.getElementById("aiEmpty");
         const content = document.getElementById("aiContent");
-        
+        const streamBadge = document.getElementById("aiStreamingBadge");
+
         // Freshness verification: If cached advice is older than 20 minutes, force fresh generation
         const cacheTs = parseInt(localStorage.getItem("mimir_portfolio_advice_ts") || "0", 10);
         const isStale = (Date.now() - cacheTs) > 20 * 60 * 1000;
@@ -1288,33 +1330,121 @@
             content.innerHTML = sanitizeAdvice(cachedAdvice);
             loading.classList.add("hidden");
             empty.classList.add("hidden");
+            if (streamBadge) streamBadge.classList.add("hidden");
             content.classList.remove("hidden");
             updateAdviceFreshnessBadge();
             return;
         }
-        
+
+        if (activeAdviceSource) {
+            activeAdviceSource.close();
+            activeAdviceSource = null;
+        }
+
+        if (loadingStatus) loadingStatus.textContent = "MIMIR is consulting the well...";
         loading.classList.remove("hidden");
         empty.classList.add("hidden");
         content.classList.add("hidden");
-        
-        try {
-            const res = await fetch("/api/v1/portfolio/advice");
-            if (!res.ok) throw new Error("Advice generation failed");
-            const data = await res.json();
-            
-            const cleanAdvice = sanitizeAdvice(data.advice);
-            cachedAdvice = cleanAdvice;
-            localStorage.setItem("mimir_portfolio_advice", cleanAdvice);
-            localStorage.setItem("mimir_portfolio_advice_ts", Date.now().toString());
-            content.innerHTML = cleanAdvice;
-            loading.classList.add("hidden");
-            content.classList.remove("hidden");
-            updateAdviceFreshnessBadge();
-        } catch (err) {
-            content.innerHTML = `<p class="text-[#FF5252]">Error: ${err.message}</p>`;
-            loading.classList.add("hidden");
-            content.classList.remove("hidden");
+        content.innerHTML = "";
+        if (streamBadge) streamBadge.classList.add("hidden");
+
+        if (typeof EventSource === "undefined") {
+            await fallbackFetchAdvice(force);
+            return;
         }
+
+        let rawBuffer = "";
+        let receivedChunk = false;
+        let renderTimer = null;
+        let lastRenderTime = 0;
+
+        const cancelPendingRender = () => {
+            if (renderTimer !== null) {
+                clearTimeout(renderTimer);
+                renderTimer = null;
+            }
+        };
+
+        const scheduleRender = () => {
+            const elapsed = performance.now() - lastRenderTime;
+            if (elapsed >= 75) {
+                cancelPendingRender();
+                lastRenderTime = performance.now();
+                content.innerHTML = sanitizeAdvice(rawBuffer);
+            } else if (renderTimer === null) {
+                renderTimer = setTimeout(() => {
+                    renderTimer = null;
+                    lastRenderTime = performance.now();
+                    if (rawBuffer) content.innerHTML = sanitizeAdvice(rawBuffer);
+                }, 75 - elapsed);
+            }
+        };
+
+        const streamUrl = `/api/v1/portfolio/advice/stream?force=${force ? "true" : "false"}`;
+        const es = new EventSource(streamUrl);
+        activeAdviceSource = es;
+
+        es.onmessage = (event) => {
+            let payload;
+            try {
+                payload = JSON.parse(event.data);
+            } catch (e) {
+                return;
+            }
+
+            if (payload.type === "status") {
+                if (loadingStatus && payload.message) {
+                    loadingStatus.textContent = payload.message;
+                }
+            } else if (payload.type === "chunk") {
+                if (!receivedChunk) {
+                    receivedChunk = true;
+                    loading.classList.add("hidden");
+                    content.classList.remove("hidden");
+                    if (streamBadge) streamBadge.classList.remove("hidden");
+                }
+                rawBuffer += payload.text || "";
+                scheduleRender();
+            } else if (payload.type === "done") {
+                cancelPendingRender();
+                es.close();
+                if (activeAdviceSource === es) activeAdviceSource = null;
+                if (streamBadge) streamBadge.classList.add("hidden");
+
+                const cleanAdvice = sanitizeAdvice(payload.advice || rawBuffer);
+                const genTs = payload.generated_at ? Date.parse(payload.generated_at) : Date.now();
+                cachedAdvice = cleanAdvice;
+                localStorage.setItem("mimir_portfolio_advice", cleanAdvice);
+                localStorage.setItem("mimir_portfolio_advice_ts", String(Number.isFinite(genTs) ? genTs : Date.now()));
+
+                content.innerHTML = cleanAdvice;
+                loading.classList.add("hidden");
+                content.classList.remove("hidden");
+                updateAdviceFreshnessBadge();
+            } else if (payload.type === "error") {
+                cancelPendingRender();
+                es.close();
+                if (activeAdviceSource === es) activeAdviceSource = null;
+                if (streamBadge) streamBadge.classList.add("hidden");
+                content.innerHTML = sanitizeAdvice(payload.advice) || `<p class="text-[#FF5252]">Error: ${payload.message || "Advice generation failed"}</p>`;
+                loading.classList.add("hidden");
+                content.classList.remove("hidden");
+            }
+        };
+
+        es.onerror = async () => {
+            cancelPendingRender();
+            es.close();
+            if (activeAdviceSource === es) activeAdviceSource = null;
+            if (streamBadge) streamBadge.classList.add("hidden");
+            if (!receivedChunk) {
+                await fallbackFetchAdvice(force);
+            } else if (rawBuffer) {
+                content.innerHTML = sanitizeAdvice(rawBuffer);
+                loading.classList.add("hidden");
+                content.classList.remove("hidden");
+            }
+        };
     }
 
     function updateKPIs(data) {
@@ -2847,7 +2977,7 @@
                 <input type="url" id="cfgWebhook"
                     class="w-full bg-[#111C21] border border-[#1A2A30] focus:border-[#00A6B2] rounded px-3 py-2 text-white font-mono text-xs focus:outline-none placeholder-[#4A6A70]"
                     placeholder="https://discord.com/api/webhooks/...">
-                <p class="text-[10px] text-[#4A6A70] mt-1">Leave blank to use the system default trade alerts channel.</p>
+                <p class="text-[10px] text-[#4A6A70] mt-1">Leave blank to use the system default trade alerts channel. <a href="/admin#discord-routing" class="text-[#00A6B2] hover:text-[#00E5F2] underline ml-1">Configure Feature → Channel Routing (Admin)</a></p>
             </div>
 
             <div>

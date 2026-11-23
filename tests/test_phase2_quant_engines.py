@@ -289,3 +289,47 @@ def test_quick_strategy_indicators_bong_strats_dedup_and_backtester():
         # Over 2 years, annualized return must be strictly less than cumulative return
         assert ann_ret < cum_pct
         assert ann_ret > 15.0
+
+
+def test_war_rig_rejects_sub_5_and_unconfirmed_zero_sentiment_earnings():
+    from backend.app.analytics.war_rig_engine import WarRigEngine
+
+    # 1. Sub-$5 penny stock rejected even with clean 30-day bars
+    dates = pd.date_range("2026-10-01", periods=30, freq="1D")
+    penny_df = pd.DataFrame({
+        "open": np.full(30, 1.50),
+        "high": np.full(30, 1.60),
+        "low": np.full(30, 1.40),
+        "close": np.full(30, 1.50),
+        "volume": np.full(30, 2_000_000.0),
+    }, index=dates)
+
+    eng = WarRigEngine(conn=MagicMock())
+    with patch("backend.app.analytics.war_rig_engine.get_ticker_historical_prices", return_value=penny_df):
+        assert eng.evaluate_war_rig_candidate("SRXH") is None
+
+    # 2. Zero-sentiment Pre-Earnings without EPS growth cannot activate Turbo A standalone
+    mock_cur = MagicMock()
+    mock_cur.fetchall.return_value = []
+    mock_cur.fetchone.side_effect = [
+        (date(2026, 11, 25), "BMO", "TestCo"),  # upcoming earnings 5d out
+        (0.0, 0.5, 0),                          # 0 articles, 0.0 avg_sent
+        (None, 0.05, "FAIRLY_VALUED"),          # no EPS growth confirmation
+        None,                                   # no spillover
+    ]
+    mock_conn = MagicMock()
+    mock_conn.cursor.return_value = mock_cur
+
+    price_df = pd.DataFrame({
+        "open": np.full(30, 50.0),
+        "high": np.full(30, 51.0),
+        "low": np.full(30, 49.0),
+        "close": np.full(30, 50.0),
+        "volume": np.full(30, 500_000.0),
+    }, index=dates)
+
+    with patch("backend.app.analytics.war_rig_engine.calculate_ihmr", return_value=(0.5, 4.0, 8.0, "UNDERPRICED_CATALYST", "NITROUS")):
+        c2_score, c2_details = eng.evaluate_cylinder_2_catalysts("TEST", as_of_date=date(2026, 11, 20), df_prices=price_df, conn=mock_conn)
+        assert c2_details["turbo_a_active"] is False
+        assert c2_details["turbo_a_score"] <= 8.0
+        assert c2_score == 0.0

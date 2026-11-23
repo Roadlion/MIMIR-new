@@ -26,4 +26,5 @@ psutil
 python-docx
 feedparser
 edge-tts
+discord.py>=2.3.0
 MetaTrader5; sys_platform == 'win32'

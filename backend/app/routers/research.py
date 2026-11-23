@@ -91,14 +91,22 @@ def get_messages(session_id: str, db = Depends(get_db), current_user: dict = Dep
     cur.close()
     return {"messages": messages}
 
-@router.post("/sessions/{session_id}/chat")
-def send_message(session_id: str, msg: ChatMessageCreate, db = Depends(get_db), current_user: dict = Depends(get_current_user)):
-    user_id = current_user["id"]
+def run_oracle_turn(
+    session_id: str,
+    user_id: int,
+    content: str,
+    db,
+    user_role: str = "user",
+    daily_token_quota: int = 100,
+) -> dict:
+    """
+    Executes one full MIMIR Oracle conversation turn (quota check, history window,
+    tool-calling loop scoped to user_id, markdown sanitization, DB persistence).
+    Shared by the web /oracle endpoint and the Discord bot.
+    """
     today = date.today()
-    quota = current_user.get("daily_token_quota", 100)
-
     cur = db.cursor()
-    
+
     # 0. Check daily Oracle usage quota
     cur.execute(
         f"SELECT message_count FROM {schema}.mimir_oracle_daily_usage WHERE user_id = %s AND usage_date = %s",
@@ -107,21 +115,21 @@ def send_message(session_id: str, msg: ChatMessageCreate, db = Depends(get_db), 
     usage_row = cur.fetchone()
     current_count = usage_row["message_count"] if usage_row else 0
 
-    if current_count >= quota and current_user.get("role") != "admin":
+    if current_count >= daily_token_quota and user_role != "admin":
         cur.close()
         raise HTTPException(
             status_code=429,
-            detail=f"Daily Oracle message quota reached ({quota} messages/day). Reset at midnight."
+            detail=f"Daily Oracle message quota reached ({daily_token_quota} messages/day). Reset at midnight."
         )
 
     # 1. Save User Message
     cur.execute(
         f"INSERT INTO {schema}.mimir_chat_messages (session_id, role, content) VALUES (%s, 'user', %s) RETURNING id",
-        (session_id, msg.content)
+        (session_id, content)
     )
     user_msg_row = cur.fetchone()
     user_msg_id = user_msg_row["id"] if user_msg_row else None
-    
+
     # Update user daily usage count
     cur.execute(f"""
         INSERT INTO {schema}.mimir_oracle_daily_usage (user_id, usage_date, message_count)
@@ -130,20 +138,20 @@ def send_message(session_id: str, msg: ChatMessageCreate, db = Depends(get_db), 
         DO UPDATE SET message_count = {schema}.mimir_oracle_daily_usage.message_count + 1
     """, (user_id, today))
     db.commit()
-    
+
     # 2. Retrieve history to build context
     cur.execute(
         f"SELECT role, content FROM {schema}.mimir_chat_messages WHERE session_id = %s ORDER BY created_at ASC, id ASC",
         (session_id,)
     )
     history = cur.fetchall()
-    
+
     # 2.5 Auto-generate title if this is the first message
     new_title = None
     if len(history) == 1:
         try:
             title_resp = send_chat_completion(
-                messages=[{"role": "user", "content": f"Summarize this query into a concise 3-5 word title, no quotes, no extra text: {msg.content}"}],
+                messages=[{"role": "user", "content": f"Summarize this query into a concise 3-5 word title, no quotes, no extra text: {content}"}],
                 temperature=0.3
             )
             new_title = title_resp.strip(' "').strip()
@@ -152,25 +160,18 @@ def send_message(session_id: str, msg: ChatMessageCreate, db = Depends(get_db), 
                 db.commit()
         except Exception as e:
             print(f"[Oracle] Failed to auto-generate title: {e}")
-    
-    system_prompt = ORACLE_SYSTEM_PROMPT
-    
-    messages = [{"role": "system", "content": system_prompt}]
-    # Bounded context window: keep latest 8 messages to preserve token limits
+
+    messages = [{"role": "system", "content": ORACLE_SYSTEM_PROMPT}]
     recent_history = history[-8:] if len(history) > 8 else history
     for h in recent_history:
         messages.append({"role": h["role"], "content": h["content"]})
-        
-    # 3. Call LLM with tools
-    # Loop to handle up to 15 tool calls in a row
+
+    # 3. Call LLM with tools (up to 15 tool calls)
     MAX_ITERATIONS = 15
     final_message = ""
-    chart_data = None
-    
+
     for i in range(MAX_ITERATIONS):
-        # Force final response on last iteration by omitting tools
         current_tools = ORACLE_TOOLS if i < MAX_ITERATIONS - 1 else None
-        
         try:
             response_msg = send_chat_completion(
                 messages=messages,
@@ -182,23 +183,22 @@ def send_message(session_id: str, msg: ChatMessageCreate, db = Depends(get_db), 
             print(f"[Oracle] Error during chat completion: {err}")
             final_message = f"⚠️ **Service Disruption**: Failed to generate a response. Details: {err}. Please try again shortly."
             break
-        
+
         tool_calls = response_msg.get("tool_calls")
         if tool_calls and current_tools:
-            messages.append(response_msg) # append the assistant's tool call request
-            
+            messages.append(response_msg)
             for tool_call in tool_calls:
                 func_name = tool_call["function"]["name"]
                 try:
                     args = json.loads(tool_call["function"]["arguments"])
                 except Exception:
                     args = {}
-                    
+
                 print(f"[Oracle] Executing Tool: {func_name}({args})")
                 tool_args = dict(args)
                 tool_args["_user_id"] = user_id
                 tool_result = execute_oracle_tool(func_name, tool_args)
-                
+
                 messages.append({
                     "role": "tool",
                     "tool_call_id": tool_call["id"],
@@ -208,7 +208,7 @@ def send_message(session_id: str, msg: ChatMessageCreate, db = Depends(get_db), 
         else:
             final_message = response_msg.get("content", "")
             break
-            
+
     # 4. Sanitize & Save Assistant Message
     final_message = sanitize_markdown(final_message)
     cur.execute(
@@ -218,8 +218,25 @@ def send_message(session_id: str, msg: ChatMessageCreate, db = Depends(get_db), 
     cur.execute(f"UPDATE {schema}.mimir_chat_sessions SET updated_at = NOW() WHERE id = %s", (session_id,))
     db.commit()
     cur.close()
-    
-    return {"role": "assistant", "content": final_message, "new_title": new_title, "user_message_id": user_msg_id}
+
+    return {
+        "role": "assistant",
+        "content": final_message,
+        "new_title": new_title,
+        "user_message_id": user_msg_id
+    }
+
+
+@router.post("/sessions/{session_id}/chat")
+def send_message(session_id: str, msg: ChatMessageCreate, db = Depends(get_db), current_user: dict = Depends(get_current_user)):
+    return run_oracle_turn(
+        session_id=session_id,
+        user_id=current_user["id"],
+        content=msg.content,
+        db=db,
+        user_role=current_user.get("role", "user"),
+        daily_token_quota=current_user.get("daily_token_quota", 100),
+    )
 
 @router.put("/sessions/{session_id}")
 def update_session(session_id: str, update_data: ChatSessionUpdate, db = Depends(get_db)):
@@ -299,13 +316,26 @@ class MessageEditRequest(BaseModel):
     content: str
 
 @router.put("/sessions/{session_id}/messages/{message_id}")
-def edit_message_and_regenerate(session_id: str, message_id: str, payload: MessageEditRequest, db = Depends(get_db)):
+def edit_message_and_regenerate(
+    session_id: str,
+    message_id: str,
+    payload: MessageEditRequest,
+    db = Depends(get_db),
+    current_user: dict = Depends(get_current_user),
+):
     try:
         msg_id_int = int(message_id)
     except (ValueError, TypeError):
         raise HTTPException(status_code=400, detail="Invalid message ID format. Must be an integer.")
 
+    user_id = current_user["id"]
     cur = db.cursor()
+    cur.execute(f"SELECT user_id FROM {schema}.mimir_chat_sessions WHERE id = %s", (session_id,))
+    sess = cur.fetchone()
+    if not sess or sess["user_id"] != user_id:
+        cur.close()
+        raise HTTPException(status_code=403, detail="Session not found or access denied")
+
     # 1. Verify target message exists and is a user message
     cur.execute(
         f"SELECT id, created_at FROM {schema}.mimir_chat_messages WHERE id = %s AND session_id = %s AND role = 'user'",
@@ -372,7 +402,9 @@ def edit_message_and_regenerate(session_id: str, message_id: str, payload: Messa
                 args = json.loads(tc["function"]["arguments"])
             except Exception:
                 args = {}
-            tool_result = execute_oracle_tool(func_name, args)
+            tool_args = dict(args)
+            tool_args["_user_id"] = user_id
+            tool_result = execute_oracle_tool(func_name, tool_args)
             messages.append({
                 "role": "tool",
                 "tool_call_id": tc["id"],

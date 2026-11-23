@@ -90,8 +90,8 @@ def verify_table(table_name: str, schema: str = "yggdrasil", auto_repair: bool =
     """
     conn = None
     try:
-        # Connect with standard settings to test page integrity
-        conn = _get_raw_connection(autocommit=True, options="")
+        # Connect with bounded lock & statement timeouts so startup checks never wedge behind active writers
+        conn = _get_raw_connection(autocommit=True, options="-c lock_timeout=5000 -c statement_timeout=15000")
         cur = conn.cursor()
         cur.execute(f'SELECT count(*) FROM "{schema}"."{table_name}";')
         count = cur.fetchone()[0]

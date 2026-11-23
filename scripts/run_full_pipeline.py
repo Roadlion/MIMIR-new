@@ -22,15 +22,17 @@ def reset_failed_articles():
     """Reset failed articles to pending for retry."""
     conn = get_db_connection()
     cur = conn.cursor()
-    cur.execute("""
-        UPDATE yggdrasil.mimir_raw_articles 
-        SET scoring_status = 'pending' 
-        WHERE scoring_status = 'failed'
-    """)
-    conn.commit()
-    reset_count = cur.rowcount
-    cur.close()
-    conn.close()
+    try:
+        cur.execute("""
+            UPDATE yggdrasil.mimir_raw_articles 
+            SET scoring_status = 'pending' 
+            WHERE scoring_status = 'failed'
+        """)
+        conn.commit()
+        reset_count = cur.rowcount
+    finally:
+        cur.close()
+        conn.close()
     if reset_count > 0:
         print(f"   🔄 Reset {reset_count} failed articles to pending for retry.")
     return reset_count

@@ -45,11 +45,23 @@ async def startup_event():
     threading.Thread(target=ensure_database_integrity, daemon=True).start()
     start_background_worker()
     threading.Thread(target=preseed_portfolio_logos, daemon=True).start()
+    if (getattr(settings, "discord_bot_token", "") or "").strip():
+        try:
+            from .services.discord_bot import start_discord_bot
+            start_discord_bot()
+        except ImportError as exc:
+            print(f"[DISCORD_BOT] discord.py is not installed ({exc}); skipping Discord bot startup.")
 
 @app.on_event("shutdown")
 async def shutdown_event():
     from .services.process_manager import stop_all_processes
     from .services.db_integrity import sync_database_buffers
+    if (getattr(settings, "discord_bot_token", "") or "").strip():
+        try:
+            from .services.discord_bot import stop_discord_bot
+            await stop_discord_bot()
+        except ImportError:
+            pass
     try:
         sync_database_buffers()
     except Exception:

@@ -92,8 +92,8 @@ def query_asset_pricing(ticker: str, days_back: int = 7) -> str:
         return f"Error querying pricing: {e}"
 
 def query_portfolio(ticker: str = None, days_back: int = None, limit: int = None, user_id: int = 1) -> str:
-    """Retrieve the user's complete portfolio transaction history and holdings ledger. If limit is not specified, returns ALL records."""
-    where_clauses = ["user_id = %s"]
+    """Retrieve the logged-in user's real portfolio transaction history (excluding paper/copilot trades). If limit is not specified, returns ALL records."""
+    where_clauses = ["user_id = %s", "(source IS NULL OR source = 'MANUAL' OR source = '')"]
     params = [int(user_id)]
     
     if ticker:
@@ -485,7 +485,7 @@ def execute_oracle_tool(name: str, args: dict) -> str:
     elif name == "review_earnings_report":
         return json.dumps(financial_skills.review_earnings(tk), default=str)
     elif name == "reconcile_portfolio_audit":
-        return json.dumps(financial_skills.reconcile_portfolio_audit(), default=str)
+        return json.dumps(financial_skills.reconcile_portfolio_audit(user_id=args.get("_user_id", 1)), default=str)
     elif name == "audit_operational_costs":
         return json.dumps(financial_skills.audit_operational_costs(), default=str)
     elif name == "screen_capacity_constrained_assets":

@@ -701,8 +701,8 @@ def get_closed_deals(days: int = 90, magic_only: Optional[int] = None) -> List[D
         if not ensure_mt5_connected():
             return []
 
-        from_date = datetime.now() - timedelta(days=days)
-        to_date = datetime.now() + timedelta(days=1)
+        from_date = datetime.now(timezone.utc) - timedelta(days=days)
+        to_date = datetime.now(timezone.utc) + timedelta(days=2)
 
         deals = mt5.history_deals_get(from_date, to_date)
         if not deals:

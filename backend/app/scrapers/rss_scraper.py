@@ -32,22 +32,16 @@ FINANCIAL_RSS_FEEDS = [
     "https://thestandard.co/category/wealth/feed/",
     "https://www.kaohoon.com/feed",
     "https://www.moneybuffalo.in.th/feed",
-    "https://www.thansettakij.com/rss/feed/money_market",
     "https://www.scb.co.th/en/about-us/news/rss.xml",
     "https://www.dealstreetasia.com/feed",
     "https://asia.nikkei.com/rss/feed/nar",
-    "https://asia.nikkei.com/rss/feed/business",
-    "https://asia.nikkei.com/rss/feed/markets",
     "https://www.businesstimes.com.sg/rss/top-stories",
     "https://www.businesstimes.com.sg/rss/banking-finance",
-    "https://www.chinadaily.com.cn/rss/biz.xml",
     "https://www.scmp.com/rss/92/feed",
     "https://www.scmp.com/rss/318206/feed",
     "https://www.thehindubusinessline.com/?service=rss",
     "https://economictimes.indiatimes.com/rssfeedsdefault.cms",
-    "https://www.caixinglobal.com/rss/", # Caixin Global (China)
     "https://www.moneycontrol.com/rss/MC_latestnews.xml", # India Finance
-    "https://mainichi.jp/english/rss/etc/business.xml", # Japan Business
 
     # --- Regional Financial News (Other Regions) ---
     "https://www.smh.com.au/rss/business.xml", # Sydney Morning Herald (Australia)
@@ -55,15 +49,11 @@ FINANCIAL_RSS_FEEDS = [
     "https://african.business/feed/", # African Business (Africa)
     "https://financialpost.com/feed/", # Financial Post (Canada)
     "https://www.telegraph.co.uk/business/rss.xml", # UK Business
-    "https://www.euractiv.com/sections/economy-jobs/feed/", # EU Economy & Jobs
     "https://www.economist.com/the-americas/rss.xml", # LatAm Economist
     "https://www.zawya.com/en/rss/all-news", # Middle East Business
     "https://www.arabianbusiness.com/feed", # Arabian Business Middle East
 
     # --- General Financial / Markets News ---
-    "https://finance.yahoo.com/news/rss",
-    "http://feeds.reuters.com/reuters/businessNews",
-    "http://feeds.reuters.com/reuters/financialsNews",
     "http://feeds.marketwatch.com/marketwatch/topstories",
     "http://feeds.marketwatch.com/marketwatch/marketpulse",
     "https://www.ft.com/?format=rss",
@@ -71,9 +61,6 @@ FINANCIAL_RSS_FEEDS = [
     "https://www.ft.com/world?format=rss",
     "https://www.ft.com/global-economy?format=rss",
     "https://search.cnbc.com/rs/search/combinedcms/view.xml?partnerId=wrss01&id=15839069",
-    "https://www.cnbc.com/id/10000067/device/rss/rss.xml", # CNBC Finance
-    "https://www.cnbc.com/id/100003114/device/rss/rss.xml", # CNBC Top News
-    "https://www.cnbc.com/id/10001147/device/rss/rss.xml", # CNBC Markets
     "https://seekingalpha.com/feed.xml",
     "https://www.investing.com/rss/news_285.rss",
     "https://rss.nytimes.com/services/xml/rss/nyt/Business.xml",
@@ -82,12 +69,8 @@ FINANCIAL_RSS_FEEDS = [
     "https://feeds.a.dj.com/rss/RSSOpinion.xml", # WSJ Opinion
     "https://www.economist.com/finance-and-economics/rss.xml",
     "https://techcrunch.com/feed/",
-    "https://www.bloomberg.com/feeds/bproperty.xml",
     "https://www.theguardian.com/business/rss",
-    "https://www.cnbc.com/id/19794221/device/rss/rss.xml",
-    "https://www.cnbc.com/id/10000115/device/rss/rss.xml",
     "https://www.forbes.com/business/feed/",
-    "https://www.forbes.com/money/feed/",
     "https://www.nasdaq.com/feed/rssoutbound?category=Markets",
 
     # --- Crypto / Digital Assets News ---
@@ -104,12 +87,8 @@ FINANCIAL_RSS_FEEDS = [
 
     # --- Macroeconomic Policy / Geopolitics / Breaking News ---
     "https://www.federalreserve.gov/feeds/press_all.xml", # Federal Reserve (Rates & Decisions)
-    "https://www.ecb.europa.eu/press/pr/shared/pdf/ecb.pr.rss.xml", # European Central Bank Press Releases
     "https://www.bankofengland.co.uk/rss/news", # Bank of England News
-    "https://www.imf.org/en/News/RSSFeeds/PressReleases", # IMF Press Releases
-    "https://services.reuters.com/info/us/num/world.xml", # Reuters World News
     "http://feeds.bbci.co.uk/news/world/rss.xml", # BBC World News (Geopolitical conflicts)
-    "https://newsfeed.ap.org/rss/v2/featured", # AP Top News
     "https://feeds.a.dj.com/rss/RSSWorldNews.xml", # WSJ World News
     "https://www.aljazeera.com/xml/rss/all.xml", # Al Jazeera (Geopolitical events)
 
@@ -127,8 +106,6 @@ FINANCIAL_RSS_FEEDS = [
     "https://www.scmp.com/rss/36/feed",
     "https://www.scmp.com/rss/320663/feed",
     "https://www.scmp.com/rss/318218/feed",
-    "https://www.scmp.com/rss/318219/feed",
-    "https://www.scmp.com/rss/318220/feed",
     "https://www.scmp.com/rss/318222/feed",
     "https://www.scmp.com/rss/318223/feed",
     "https://www.scmp.com/rss/323047/feed",
@@ -136,20 +113,14 @@ FINANCIAL_RSS_FEEDS = [
 
     # --- Geographically Diverse Global Business Feeds ---
     "https://en.mercopress.com/rss/economy",
-    "https://www.latinfinance.com/rss",
     "https://latamlist.com/feed/",
     "https://www.financeasia.com/rss/latest",
     "https://vneconomy.vn/tai-chinh.rss",
-    "https://www.stuff.co.nz/business/feed",
-    "https://www.macaubusiness.com/feed/",
     "https://seenews.com/news/feed",
     "https://eng.lsm.lv/rss/?lang=en&catid=21659",
     "https://www.nasdaqomxnordic.com/rss/nordicnews",
     "https://www.eu-startups.com/feed/",
-    "https://mid-east.info/feed/",
-    "https://www.arabianbusiness.com/industries/technology/feed",
     "https://www.howwemadeitinafrica.com/feed",
-    "https://www.africanews.com/feed/category/business/rss",
     "https://allafrica.com/tools/headlines/rdf/business/headlines.rdf",
     "https://www.theglobeandmail.com/arc/outboundfeeds/rss/category/business/",
     "https://www.newyorkfed.org/xml/rss/research/index.xml"

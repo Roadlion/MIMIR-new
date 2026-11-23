@@ -56,6 +56,57 @@
             </table>
         </div>
     </div>
+
+    <!-- Discord Feature -> Channel Routing -->
+    <div id="discord-routing" class="bg-[#0A161C] border border-[#1A2A30] rounded-xl overflow-hidden shadow-2xl">
+        <div class="px-6 py-4 border-b border-[#1A2A30] flex flex-col lg:flex-row lg:items-center justify-between gap-4 bg-[#071116]">
+            <div>
+                <h2 class="text-sm font-bold font-['JetBrains_Mono'] text-[#E0F2F1] flex items-center gap-2">
+                    <i class="fab fa-discord text-[#5865F2]"></i> DISCORD FEATURE → CHANNEL ROUTING
+                </h2>
+                <p class="text-[11px] text-[#4A6A70] font-mono mt-1">
+                    Route each MIMIR feature to a Discord channel or webhook. Saved changes apply live without restarting.
+                </p>
+            </div>
+            <div class="flex flex-wrap items-center gap-2">
+                <span id="discordBotStatusBadge" class="px-2.5 py-1 rounded text-[11px] font-mono bg-[#111C21] border border-[#1A2A30] text-[#8BA4A8]">
+                    Checking bot...
+                </span>
+                <button type="button" onclick="loadDiscordRouting(true)" class="px-3 py-1.5 bg-[#0E1E26] hover:bg-[#142933] border border-[#1A2A30] text-[#8AA6A3] hover:text-white rounded text-xs font-mono transition-colors flex items-center gap-1.5">
+                    <i class="fas fa-sync-alt"></i> Refresh Channels
+                </button>
+                <button type="button" id="saveDiscordRoutingBtn" onclick="saveDiscordRouting()" class="px-4 py-1.5 bg-[#00A6B2] hover:bg-[#00E5F2] text-[#03070A] font-bold rounded text-xs font-mono transition-all flex items-center gap-1.5 shadow-[0_0_12px_rgba(0,166,178,0.25)]">
+                    <i class="fas fa-save"></i> Save Routing
+                </button>
+            </div>
+        </div>
+
+        <div class="px-6 py-2.5 bg-[#060D11] border-b border-[#1A2A30] text-[11px] font-mono text-[#8BA4A8] flex flex-wrap items-center gap-4">
+            <span><i class="fas fa-info-circle text-[#00A6B2] mr-1"></i> Select a server channel (uses <code class="text-[#E0F2F1]">DISCORD_BOT_TOKEN</code>) or paste a Webhook URL override for outbound alerts.</span>
+            <span>Stat-Arb &amp; Ratchets automatically inherit <code class="text-[#E0F2F1]">Trade Signals</code> when left blank.</span>
+        </div>
+
+        <div class="overflow-x-auto">
+            <table class="w-full text-left border-collapse font-mono text-xs">
+                <thead>
+                    <tr class="bg-[#060D11] border-b border-[#1A2A30] text-[#4A6A70] uppercase tracking-wider text-[11px]">
+                        <th class="px-5 py-3">Feature</th>
+                        <th class="px-5 py-3">Target Channel</th>
+                        <th class="px-5 py-3">Webhook Override (Optional)</th>
+                        <th class="px-4 py-3 text-center">Enabled</th>
+                        <th class="px-5 py-3 text-right">Verify</th>
+                    </tr>
+                </thead>
+                <tbody id="discordRoutingTableBody" class="divide-y divide-[#1A2A30]/60 text-[#E0F2F1]">
+                    <tr>
+                        <td colspan="5" class="px-6 py-8 text-center text-[#4A6A70]">
+                            <i class="fas fa-spinner fa-spin mr-2"></i> Loading Discord routing configuration...
+                        </td>
+                    </tr>
+                </tbody>
+            </table>
+        </div>
+    </div>
 </div>
 
 <!-- Modal: Create User -->
@@ -140,6 +191,7 @@
 <script>
     document.addEventListener("DOMContentLoaded", () => {
         loadUsers();
+        loadDiscordRouting();
     });
 
     function showNotification(text, isError = false) {
@@ -311,6 +363,235 @@
             loadUsers();
         } catch (err) {
             alert(err.message);
+        }
+    }
+
+    // ── Discord Feature -> Channel Routing ─────────────────────────────────────
+    let _discordFeatures = [];
+    let _discordChannels = [];
+
+    function _escapeHtml(val) {
+        return String(val ?? '')
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;');
+    }
+
+    function _buildChannelOptionsHtml(selectedId) {
+        const sel = String(selectedId || '').trim();
+        let opts = `<option value="">— Inherit / Unset —</option>`;
+        let found = false;
+        for (const ch of _discordChannels) {
+            const isSel = sel && sel === String(ch.id);
+            if (isSel) found = true;
+            opts += `<option value="${_escapeHtml(ch.id)}" ${isSel ? 'selected' : ''}>#${_escapeHtml(ch.name)} (${_escapeHtml(ch.guild_name)})</option>`;
+        }
+        if (sel && !found) {
+            opts += `<option value="${_escapeHtml(sel)}" selected>Custom ID: ${_escapeHtml(sel)}</option>`;
+        }
+        return opts;
+    }
+
+    function onDiscordChannelSelectChange(key, value) {
+        const input = document.getElementById(`discord-ch-input-${key}`);
+        if (input) input.value = value;
+    }
+
+    function onDiscordChannelInputChange(key, value) {
+        const select = document.getElementById(`discord-ch-select-${key}`);
+        if (!select) return;
+        const trimmed = String(value || '').trim();
+        const match = Array.from(select.options).find(o => o.value === trimmed);
+        select.value = match ? trimmed : '';
+    }
+
+    function _updateDiscordBotBadge(data) {
+        const badge = document.getElementById('discordBotStatusBadge');
+        if (!badge) return;
+        if (!data.bot_configured) {
+            badge.className = 'px-2.5 py-1 rounded text-[11px] font-mono bg-yellow-950/70 border border-yellow-700/60 text-yellow-300';
+            badge.innerHTML = '<i class="fas fa-exclamation-triangle mr-1"></i> DISCORD_BOT_TOKEN not set (Webhook-only)';
+        } else if (data.bot_connected) {
+            badge.className = 'px-2.5 py-1 rounded text-[11px] font-mono bg-emerald-950/70 border border-emerald-700/60 text-emerald-300';
+            badge.innerHTML = `<i class="fas fa-circle text-[8px] mr-1"></i> Bot Online: ${_escapeHtml(data.bot_username || 'MIMIR')} (${_discordChannels.length} channels)`;
+        } else {
+            badge.className = 'px-2.5 py-1 rounded text-[11px] font-mono bg-cyan-950/70 border border-cyan-700/60 text-cyan-300';
+            badge.innerHTML = `<i class="fas fa-plug mr-1"></i> Bot Token Ready (${_discordChannels.length} channels via REST)`;
+        }
+    }
+
+    function _renderDiscordRoutingRows() {
+        const tbody = document.getElementById('discordRoutingTableBody');
+        if (!tbody) return;
+        if (!_discordFeatures.length) {
+            tbody.innerHTML = `<tr><td colspan="5" class="px-6 py-8 text-center text-[#4A6A70]">No Discord features registered.</td></tr>`;
+            return;
+        }
+
+        tbody.innerHTML = _discordFeatures.map(f => {
+            const key = f.key;
+            const isInbound = f.category === 'Inbound Bot';
+            const catClass = isInbound
+                ? 'bg-purple-950 text-purple-300 border border-purple-800'
+                : 'bg-cyan-950 text-cyan-300 border border-cyan-800';
+            const sourceText = f.effective_source || 'unset';
+            const currentCh = f.channel_id || '';
+            const currentWh = f.webhook_url || '';
+
+            return `
+                <tr class="hover:bg-[#0E1E26]/70 transition-colors align-top">
+                    <td class="px-5 py-4 min-w-[250px]">
+                        <div class="flex flex-wrap items-center gap-2">
+                            <span class="font-bold text-white">${_escapeHtml(f.label)}</span>
+                            <span class="px-1.5 py-0.5 rounded text-[10px] font-bold ${catClass}">${_escapeHtml(f.category)}</span>
+                        </div>
+                        <p class="text-[11px] text-[#8AA6A3] mt-1 font-sans">${_escapeHtml(f.description)}</p>
+                        <div class="text-[10px] text-[#4A6A70] mt-1">
+                            Key: <code class="text-[#8BA4A8]">${_escapeHtml(key)}</code> · Active source: <code class="text-[#00A6B2]">${_escapeHtml(sourceText)}</code>
+                        </div>
+                    </td>
+                    <td class="px-5 py-4 min-w-[240px]">
+                        <div class="space-y-1.5">
+                            <select id="discord-ch-select-${_escapeHtml(key)}"
+                                onchange="onDiscordChannelSelectChange('${_escapeHtml(key)}', this.value)"
+                                class="w-full bg-[#060D11] border border-[#1A2A30] focus:border-[#00A6B2] rounded px-2.5 py-1.5 text-xs text-white focus:outline-none">
+                                ${_buildChannelOptionsHtml(currentCh)}
+                            </select>
+                            <input type="text" id="discord-ch-input-${_escapeHtml(key)}"
+                                value="${_escapeHtml(currentCh)}"
+                                oninput="onDiscordChannelInputChange('${_escapeHtml(key)}', this.value)"
+                                placeholder="Or paste Channel ID (e.g. 123456789012345678)"
+                                class="w-full bg-[#060D11] border border-[#1A2A30] focus:border-[#00A6B2] rounded px-2.5 py-1 text-[11px] text-[#E0F2F1] placeholder-[#4A6A70] focus:outline-none">
+                        </div>
+                    </td>
+                    <td class="px-5 py-4 min-w-[220px]">
+                        ${f.supports_webhook ? `
+                            <input type="url" id="discord-wh-input-${_escapeHtml(key)}"
+                                value="${_escapeHtml(currentWh)}"
+                                placeholder="https://discord.com/api/webhooks/..."
+                                class="w-full bg-[#060D11] border border-[#1A2A30] focus:border-[#00A6B2] rounded px-2.5 py-1.5 text-[11px] text-[#E0F2F1] placeholder-[#4A6A70] focus:outline-none">
+                            <p class="text-[10px] text-[#4A6A70] mt-1 font-sans">Overrides Bot Channel if set.</p>
+                        ` : `
+                            <div class="text-[11px] text-[#4A6A70] italic py-1.5 font-sans">
+                                Inbound listener — uses Bot Token + Channel ID
+                            </div>
+                        `}
+                    </td>
+                    <td class="px-4 py-4 text-center">
+                        <label class="inline-flex items-center cursor-pointer mt-1">
+                            <input type="checkbox" id="discord-enabled-${_escapeHtml(key)}" ${f.enabled !== false ? 'checked' : ''}
+                                class="w-4 h-4 accent-[#00A6B2] rounded cursor-pointer">
+                        </label>
+                    </td>
+                    <td class="px-5 py-4 text-right whitespace-nowrap">
+                        <button type="button" id="discord-test-btn-${_escapeHtml(key)}"
+                            onclick="testDiscordFeature('${_escapeHtml(key)}')"
+                            class="px-3 py-1.5 bg-[#0E1E26] hover:bg-[#142933] border border-[#1A2A30] text-[#00E5F2] rounded text-[11px] transition-colors">
+                            <i class="fas fa-paper-plane mr-1"></i> Test
+                        </button>
+                    </td>
+                </tr>
+            `;
+        }).join('');
+    }
+
+    async function loadDiscordRouting(manualRefresh = false) {
+        const tbody = document.getElementById('discordRoutingTableBody');
+        if (!tbody) return;
+        if (manualRefresh) {
+            tbody.innerHTML = `<tr><td colspan="5" class="px-6 py-8 text-center text-[#4A6A70]"><i class="fas fa-spinner fa-spin mr-2"></i> Refreshing Discord channels...</td></tr>`;
+        }
+        try {
+            const res = await fetch('/api/v1/system/discord/routing');
+            const data = await res.json();
+            if (!res.ok) throw new Error(data.detail || 'Failed to load Discord routing');
+
+            _discordChannels = data.channels || [];
+            _discordFeatures = data.features || [];
+            _updateDiscordBotBadge(data);
+            _renderDiscordRoutingRows();
+            if (manualRefresh) {
+                showNotification(`Discovered ${_discordChannels.length} Discord text channel(s).`);
+            }
+        } catch (err) {
+            tbody.innerHTML = `<tr><td colspan="5" class="px-6 py-8 text-center text-red-400">Error loading Discord routing: ${_escapeHtml(err.message)}</td></tr>`;
+        }
+    }
+
+    async function saveDiscordRouting() {
+        const btn = document.getElementById('saveDiscordRoutingBtn');
+        const origHtml = btn ? btn.innerHTML : '';
+        if (btn) {
+            btn.disabled = true;
+            btn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Saving...';
+        }
+        try {
+            const featuresPayload = _discordFeatures.map(f => {
+                const key = f.key;
+                const chInput = document.getElementById(`discord-ch-input-${key}`);
+                const whInput = document.getElementById(`discord-wh-input-${key}`);
+                const enInput = document.getElementById(`discord-enabled-${key}`);
+                return {
+                    feature_key: key,
+                    channel_id: chInput ? chInput.value.trim() : '',
+                    webhook_url: whInput ? whInput.value.trim() : '',
+                    enabled: enInput ? Boolean(enInput.checked) : true,
+                };
+            });
+
+            const res = await fetch('/api/v1/system/discord/routing', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ features: featuresPayload }),
+            });
+            const data = await res.json();
+            if (!res.ok) throw new Error(data.detail || 'Failed to save Discord routing');
+
+            _discordChannels = data.channels || _discordChannels;
+            _discordFeatures = data.features || _discordFeatures;
+            _updateDiscordBotBadge(data);
+            _renderDiscordRoutingRows();
+            showNotification('Discord feature → channel routing saved and applied live!');
+        } catch (err) {
+            showNotification(err.message, true);
+        } finally {
+            if (btn) {
+                btn.disabled = false;
+                btn.innerHTML = origHtml;
+            }
+        }
+    }
+
+    async function testDiscordFeature(key) {
+        const btn = document.getElementById(`discord-test-btn-${key}`);
+        const origHtml = btn ? btn.innerHTML : '';
+        if (btn) {
+            btn.disabled = true;
+            btn.innerHTML = '<i class="fas fa-spinner fa-spin"></i>';
+        }
+        try {
+            const chInput = document.getElementById(`discord-ch-input-${key}`);
+            const whInput = document.getElementById(`discord-wh-input-${key}`);
+            const res = await fetch('/api/v1/system/discord/test', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    feature_key: key,
+                    channel_id: chInput ? chInput.value.trim() : '',
+                    webhook_url: whInput ? whInput.value.trim() : '',
+                }),
+            });
+            const data = await res.json();
+            if (!res.ok) throw new Error(data.detail || 'Test delivery failed');
+            showNotification(data.message || `Test sent for '${key}'.`);
+        } catch (err) {
+            showNotification(err.message, true);
+        } finally {
+            if (btn) {
+                btn.disabled = false;
+                btn.innerHTML = origHtml;
+            }
         }
     }
 </script>

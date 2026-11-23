@@ -670,3 +670,71 @@ def dispatch_copilot_signals(signal: Dict[str, Any], signal_id: Optional[int] = 
 
     return dispatched
 
+
+def set_user_dry_powder(
+    user_id: int,
+    amount: float,
+    mode: str = "set",
+    conn=None,
+) -> Dict[str, Any]:
+    """
+    Updates a user's unallocated cash (dry_powder) and recalculates total_budget
+    as (invested_holdings_value + dry_powder). Supports mode='set', 'add', or 'withdraw'.
+    """
+    mode_norm = (mode or "set").strip().lower()
+    if mode_norm not in ("set", "add", "withdraw"):
+        raise ValueError(f"Invalid dry powder mode '{mode}'. Use set, add, or withdraw.")
+
+    amt = float(amount)
+    if amt < 0 and mode_norm != "set":
+        raise ValueError("Adjustment amount must be non-negative for add/withdraw.")
+
+    close_conn = False
+    if conn is None:
+        conn = get_db_connection()
+        close_conn = True
+
+    cur = conn.cursor()
+    try:
+        cur.execute(f"SELECT dry_powder FROM {_SCHEMA}.mimir_users WHERE id = %s", (user_id,))
+        row = cur.fetchone()
+        if not row:
+            raise ValueError(f"User {user_id} not found.")
+
+        prev_dp = float((row["dry_powder"] if isinstance(row, dict) else row[0]) or 0.0)
+        if mode_norm == "set":
+            new_dp = round(amt, 2)
+        elif mode_norm == "add":
+            new_dp = round(prev_dp + amt, 2)
+        else:
+            new_dp = round(prev_dp - amt, 2)
+
+        if new_dp < 0:
+            raise ValueError(f"Resulting dry powder cannot be negative (${new_dp:,.2f}). Current: ${prev_dp:,.2f}.")
+
+        state = get_user_portfolio_state(user_id, conn=conn)
+        holdings_val = float(state.get("invested_value") or 0.0)
+        computed_budget = round(holdings_val + new_dp, 2)
+
+        cur.execute(f"""
+            UPDATE {_SCHEMA}.mimir_users
+            SET dry_powder = %s,
+                total_budget = %s
+            WHERE id = %s
+        """, (new_dp, computed_budget, user_id))
+        conn.commit()
+        return {
+            "user_id": user_id,
+            "previous_dry_powder": prev_dp,
+            "dry_powder": new_dp,
+            "holdings_value": round(holdings_val, 2),
+            "total_budget": computed_budget,
+        }
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        cur.close()
+        if close_conn:
+            conn.close()
+
