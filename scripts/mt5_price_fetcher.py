@@ -240,38 +240,8 @@ def fetch_and_log():
             try:
                 conn = get_db_connection()
                 cur = conn.cursor()
-                
-                sql = f"""
-                INSERT INTO {settings.mimir_schema}.mimir_hourly_ohlcv 
-                (ticker, timestamp, open, high, low, close, volume)
-                VALUES %s
-                ON CONFLICT (ticker, timestamp) DO UPDATE 
-                SET open = EXCLUDED.open,
-                    high = EXCLUDED.high,
-                    low = EXCLUDED.low,
-                    close = EXCLUDED.close,
-                    volume = EXCLUDED.volume,
-                    scraped_at = NOW();
-                """
-                
-                execute_values(cur, sql, sorted_rows)
-                
-                # Also log to mimir_minute_ohlcv
-                min_sql = f"""
-                INSERT INTO {settings.mimir_schema}.mimir_minute_ohlcv 
-                (ticker, timestamp, open, high, low, close, volume)
-                VALUES %s
-                ON CONFLICT (ticker, timestamp) DO UPDATE 
-                SET open = EXCLUDED.open,
-                    high = EXCLUDED.high,
-                    low = EXCLUDED.low,
-                    close = EXCLUDED.close,
-                    volume = EXCLUDED.volume,
-                    scraped_at = NOW();
-                """
-                execute_values(cur, min_sql, sorted_rows)
 
-                # Upsert into mimir_latest_prices for instant sub-millisecond retrieval (deduped by ticker)
+                # Upsert into mimir_latest_prices for instant sub-millisecond UI/SSE retrieval (1 row per ticker)
                 latest_by_ticker = {}
                 for r in sorted_rows:
                     latest_by_ticker[r[0]] = (r[0], r[5], r[5], 0.0, r[6], r[2], r[3], r[4], r[1])
@@ -304,8 +274,7 @@ def fetch_and_log():
                 cur.close()
                 conn.close()
                 
-                print(f"\n--- Logged Batch to DB at {log_time} ---")
-                print(f"Inserted {len(sorted_rows)} rows.")
+                print(f"\n--- Updated mimir_latest_prices at {log_time} ({len(latest_rows)} tickers) ---")
                 break
                 
             except Exception as e:

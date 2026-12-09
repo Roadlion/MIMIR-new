@@ -662,124 +662,113 @@ def get_candles(
     conn = get_db_connection()
     cur = conn.cursor(cursor_factory=RealDictCursor)
     
-    # Decide source table based on interval
     is_minute = interval in ["1m", "5m", "15m", "30m"]
-    table_name = "mimir_minute_ohlcv" if is_minute else "mimir_hourly_ohlcv"
-    
-    # Ensure some data exists in cache for the ticker
-    cur.execute(f"""
-        SELECT EXISTS(
-            SELECT 1 FROM {settings.mimir_schema}.{table_name} 
-            WHERE ticker = %s
-        )
-    """, (ticker,))
-    has_data = cur.fetchone()["exists"]
-    
-    if not has_data:
-        # If minute table is empty, we can fetch dynamic ticker or cache ticker
-        if is_minute:
-            from scripts.run_price_fetch import fetch_and_cache_minute_ticker
-            fetch_and_cache_minute_ticker(ticker, conn)
-        else:
-            fetch_and_cache_ticker(ticker, conn)
-
-    # For 1d interval with >7 days, the 7d hourly cache won't cover it — fetch daily data if stale
-    if interval == "1d" and days > 7:
-        cur.execute(f"""
-            SELECT MAX(scraped_at) as last_scraped
-            FROM {settings.mimir_schema}.mimir_hourly_ohlcv
-            WHERE ticker = %s AND timestamp >= NOW() - INTERVAL '{days} days'
-        """, (ticker,))
-        row = cur.fetchone()
-        last_scraped = row["last_scraped"] if row else None
-        is_stale = not last_scraped or (datetime.now(timezone.utc) - last_scraped > timedelta(hours=6))
-        if is_stale:
-            fetch_and_cache_daily_ticker(ticker, conn)
-
     start_time = datetime.now(timezone.utc) - timedelta(days=days)
-    
-    # Select aggregation query based on requested interval
-    if interval == "1m":
-        sql = f"""
-            SELECT 
-                timestamp AS time,
-                open, high, low, close, volume
-            FROM {settings.mimir_schema}.mimir_minute_ohlcv
-            WHERE ticker = %s AND timestamp >= %s
-            ORDER BY timestamp ASC
-        """
-        params = (ticker, start_time)
-    elif interval in ["5m", "15m", "30m"]:
-        minutes_group = int(interval[:-1])
-        sql = f"""
-            SELECT 
-                date_trunc('hour', timestamp) + (extract(minute from timestamp)::int / {minutes_group}) * interval '{minutes_group} minutes' AS time,
-                (array_agg(open ORDER BY timestamp ASC))[1] AS open,
-                MAX(high) AS high,
-                MIN(low) AS low,
-                (array_agg(close ORDER BY timestamp DESC))[1] AS close,
-                SUM(volume) AS volume
-            FROM {settings.mimir_schema}.mimir_minute_ohlcv
-            WHERE ticker = %s AND timestamp >= %s
-            GROUP BY 1
-            ORDER BY time ASC
-        """
-        params = (ticker, start_time)
-    elif interval == "1h":
-        sql = f"""
-            SELECT 
-                timestamp AS time,
-                open, high, low, close, volume
-            FROM {settings.mimir_schema}.mimir_hourly_ohlcv
-            WHERE ticker = %s AND timestamp >= %s
-            ORDER BY timestamp ASC
-        """
-        params = (ticker, start_time)
-    elif interval == "4h":
-        sql = f"""
-            SELECT 
-                date_trunc('hour', timestamp) - (extract(hour from timestamp)::int %% 4) * interval '1 hour' AS time,
-                (array_agg(open ORDER BY timestamp ASC))[1] AS open,
-                MAX(high) AS high,
-                MIN(low) AS low,
-                (array_agg(close ORDER BY timestamp DESC))[1] AS close,
-                SUM(volume) AS volume
-            FROM {settings.mimir_schema}.mimir_hourly_ohlcv
-            WHERE ticker = %s AND timestamp >= %s
-            GROUP BY 1
-            ORDER BY time ASC
-        """
-        params = (ticker, start_time)
-    else: # 1d
-        sql = f"""
-            SELECT 
-                date_trunc('day', timestamp) AS time,
-                (array_agg(open ORDER BY timestamp ASC))[1] AS open,
-                MAX(high) AS high,
-                MIN(low) AS low,
-                (array_agg(close ORDER BY timestamp DESC))[1] AS close,
-                SUM(volume) AS volume
-            FROM {settings.mimir_schema}.mimir_hourly_ohlcv
-            WHERE ticker = %s AND timestamp >= %s
-            GROUP BY 1
-            ORDER BY time ASC
-        """
-        params = (ticker, start_time)
-        
-    try:
-        cur.execute(sql, params)
-        candles = cur.fetchall()
-        
-        # Fallback: if minute table returned 0 candles for short intervals, try hourly
-        if not candles and is_minute:
+
+    if is_minute:
+        # Fetch intraday candles on-demand via yfinance without persisting minute bars to PostgreSQL
+        candles = []
+        try:
+            yf_period = "1d" if days <= 1 else ("5d" if days <= 5 else "1mo")
+            session = _get_tls_session()
+            df = yf.Ticker(ticker.strip().lstrip('$').upper(), session=session).history(period=yf_period, interval=interval)
+            if df is not None and not df.empty:
+                for idx, row in df.iterrows():
+                    ts = idx.to_pydatetime()
+                    if ts.tzinfo is None:
+                        ts = ts.replace(tzinfo=timezone.utc)
+                    if ts >= start_time:
+                        candles.append({
+                            "time": ts,
+                            "open": float(row["Open"]),
+                            "high": float(row["High"]),
+                            "low": float(row["Low"]),
+                            "close": float(row["Close"]),
+                            "volume": int(row["Volume"]) if "Volume" in row and not pd.isna(row["Volume"]) else 0,
+                        })
+        except Exception as yf_err:
+            print(f"[YFINANCE] On-demand intraday candle fetch failed for {ticker}: {yf_err}")
+
+        if not candles:
             cur.execute(f"""
-                SELECT 
+                SELECT
                     timestamp AS time,
                     open, high, low, close, volume
                 FROM {settings.mimir_schema}.mimir_hourly_ohlcv
                 WHERE ticker = %s AND timestamp >= %s
                 ORDER BY timestamp ASC
             """, (ticker, start_time))
+            candles = cur.fetchall()
+        sql = None
+        params = None
+    else:
+        # Ensure some data exists in cache for the ticker
+        cur.execute(f"""
+            SELECT EXISTS(
+                SELECT 1 FROM {settings.mimir_schema}.mimir_hourly_ohlcv
+                WHERE ticker = %s
+            )
+        """, (ticker,))
+        if not cur.fetchone()["exists"]:
+            fetch_and_cache_ticker(ticker, conn)
+
+        # For 1d interval with >7 days, the 7d hourly cache won't cover it — fetch daily data if stale
+        if interval == "1d" and days > 7:
+            cur.execute(f"""
+                SELECT MAX(scraped_at) as last_scraped
+                FROM {settings.mimir_schema}.mimir_hourly_ohlcv
+                WHERE ticker = %s AND timestamp >= NOW() - INTERVAL '{days} days'
+            """, (ticker,))
+            row = cur.fetchone()
+            last_scraped = row["last_scraped"] if row else None
+            is_stale = not last_scraped or (datetime.now(timezone.utc) - last_scraped > timedelta(hours=6))
+            if is_stale:
+                fetch_and_cache_daily_ticker(ticker, conn)
+
+        if interval == "1h":
+            sql = f"""
+                SELECT 
+                    timestamp AS time,
+                    open, high, low, close, volume
+                FROM {settings.mimir_schema}.mimir_hourly_ohlcv
+                WHERE ticker = %s AND timestamp >= %s
+                ORDER BY timestamp ASC
+            """
+            params = (ticker, start_time)
+        elif interval == "4h":
+            sql = f"""
+                SELECT 
+                    date_trunc('hour', timestamp) - (extract(hour from timestamp)::int %% 4) * interval '1 hour' AS time,
+                    (array_agg(open ORDER BY timestamp ASC))[1] AS open,
+                    MAX(high) AS high,
+                    MIN(low) AS low,
+                    (array_agg(close ORDER BY timestamp DESC))[1] AS close,
+                    SUM(volume) AS volume
+                FROM {settings.mimir_schema}.mimir_hourly_ohlcv
+                WHERE ticker = %s AND timestamp >= %s
+                GROUP BY 1
+                ORDER BY time ASC
+            """
+            params = (ticker, start_time)
+        else:  # 1d
+            sql = f"""
+                SELECT 
+                    date_trunc('day', timestamp) AS time,
+                    (array_agg(open ORDER BY timestamp ASC))[1] AS open,
+                    MAX(high) AS high,
+                    MIN(low) AS low,
+                    (array_agg(close ORDER BY timestamp DESC))[1] AS close,
+                    SUM(volume) AS volume
+                FROM {settings.mimir_schema}.mimir_hourly_ohlcv
+                WHERE ticker = %s AND timestamp >= %s
+                GROUP BY 1
+                ORDER BY time ASC
+            """
+            params = (ticker, start_time)
+
+    try:
+        if sql is not None:
+            cur.execute(sql, params)
             candles = cur.fetchall()
         
         # Fetch historical sentiments
@@ -899,7 +888,6 @@ def get_candles(
         })
 
     # Calculate Technical Analysis indicators on the candles list
-    import pandas as pd
     df_ta = pd.DataFrame(candles_list)
     if not df_ta.empty:
         df_ta['ma_fast'] = df_ta['close'].rolling(window=10, min_periods=1).mean()
