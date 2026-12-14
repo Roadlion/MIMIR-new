@@ -292,7 +292,10 @@ def init_paper_trading_db(force: bool = False):
             ADD COLUMN IF NOT EXISTS risk_per_trade_pct FLOAT DEFAULT 1.5,
             ADD COLUMN IF NOT EXISTS max_position_equity_pct FLOAT DEFAULT 20.0,
             ADD COLUMN IF NOT EXISTS max_adv_pct FLOAT DEFAULT 1.0,
-            ADD COLUMN IF NOT EXISTS active_strategies JSONB DEFAULT '["war_rig"]'::jsonb;
+            ADD COLUMN IF NOT EXISTS active_strategies JSONB DEFAULT '["war_rig"]'::jsonb,
+            ADD COLUMN IF NOT EXISTS risk_appetite VARCHAR(20) DEFAULT 'BALANCED',
+            ADD COLUMN IF NOT EXISTS macro_gate_mode VARCHAR(20) DEFAULT 'STRICT',
+            ADD COLUMN IF NOT EXISTS throttle_level INTEGER DEFAULT 5;
         """)
 
         # Seed default row if empty (do not overwrite user-configured settings on restart)
@@ -381,6 +384,9 @@ def get_paper_config() -> Dict[str, Any]:
                    COALESCE(max_position_equity_pct, 10.0) as max_position_equity_pct,
                    COALESCE(max_adv_pct, 1.0) as max_adv_pct,
                    COALESCE(active_strategies, '["war_rig"]'::jsonb) as active_strategies,
+                   COALESCE(risk_appetite, 'BALANCED') as risk_appetite,
+                   COALESCE(macro_gate_mode, 'STRICT') as macro_gate_mode,
+                   COALESCE(throttle_level, 5) as throttle_level,
                    updated_at
             FROM {settings.mimir_schema}.mimir_paper_trading_config
             ORDER BY id ASC LIMIT 1
@@ -408,6 +414,12 @@ def get_paper_config() -> Dict[str, Any]:
                 res["risk_per_trade_pct"] = 1.0
             if res.get("max_position_equity_pct") is None:
                 res["max_position_equity_pct"] = 10.0
+            if not res.get("risk_appetite"):
+                res["risk_appetite"] = "BALANCED"
+            if not res.get("macro_gate_mode"):
+                res["macro_gate_mode"] = "STRICT"
+            if res.get("throttle_level") is None:
+                res["throttle_level"] = 5
             return res
         return {
             "is_enabled": True,
@@ -429,16 +441,46 @@ def get_paper_config() -> Dict[str, Any]:
             "max_sector_exposure_pct": 20.0,
             "min_conviction_score": 0.85,
             "risk_per_trade_pct": 1.0,
-            "max_position_equity_pct": 10.0
+            "max_position_equity_pct": 10.0,
+            "risk_appetite": "BALANCED",
+            "macro_gate_mode": "STRICT",
+            "throttle_level": 5
         }
     finally:
         cur.close()
         conn.close()
 
 
+def _sanitize_risk_updates(updates: Dict[str, Any]) -> Dict[str, Any]:
+    """Clamps risk parameters within safe institutional bounds."""
+    clean = dict(updates)
+    if clean.get("risk_per_trade_pct") is not None:
+        clean["risk_per_trade_pct"] = max(0.25, min(3.0, float(clean["risk_per_trade_pct"])))
+    if clean.get("min_conviction_score") is not None:
+        clean["min_conviction_score"] = max(0.50, min(0.98, float(clean["min_conviction_score"])))
+    if clean.get("max_open_positions") is not None:
+        clean["max_open_positions"] = max(1, min(30, int(clean["max_open_positions"])))
+    if clean.get("max_positions_per_sector") is not None:
+        clean["max_positions_per_sector"] = max(1, min(10, int(clean["max_positions_per_sector"])))
+    if clean.get("max_sector_exposure_pct") is not None:
+        clean["max_sector_exposure_pct"] = max(5.0, min(50.0, float(clean["max_sector_exposure_pct"])))
+    if clean.get("max_position_equity_pct") is not None:
+        clean["max_position_equity_pct"] = max(2.0, min(25.0, float(clean["max_position_equity_pct"])))
+    if clean.get("risk_appetite") is not None:
+        ra = str(clean["risk_appetite"]).strip().upper()
+        clean["risk_appetite"] = ra if ra in {"CONSERVATIVE", "BALANCED", "AGGRESSIVE", "CUSTOM"} else "BALANCED"
+    if clean.get("macro_gate_mode") is not None:
+        mg = str(clean["macro_gate_mode"]).strip().upper()
+        clean["macro_gate_mode"] = mg if mg in {"STRICT", "CAUTIOUS", "BYPASS"} else "STRICT"
+    if clean.get("throttle_level") is not None:
+        clean["throttle_level"] = max(1, min(11, int(clean["throttle_level"])))
+    return clean
+
+
 def update_paper_config(updates: Dict[str, Any]) -> Dict[str, Any]:
     """Updates paper trading configuration parameters."""
     init_paper_trading_db()
+    updates = _sanitize_risk_updates(updates)
     conn = get_db_connection_dict()
     cur = conn.cursor()
     try:
@@ -466,6 +508,9 @@ def update_paper_config(updates: Dict[str, Any]) -> Dict[str, Any]:
                 risk_per_trade_pct = COALESCE(%s, risk_per_trade_pct),
                 max_position_equity_pct = COALESCE(%s, max_position_equity_pct),
                 max_adv_pct = COALESCE(%s, max_adv_pct),
+                risk_appetite = COALESCE(%s, risk_appetite),
+                macro_gate_mode = COALESCE(%s, macro_gate_mode),
+                throttle_level = COALESCE(%s, throttle_level),
                 updated_at = NOW()
             WHERE id = (SELECT id FROM {schema}.mimir_paper_trading_config ORDER BY id ASC LIMIT 1)
         """, (
@@ -489,7 +534,10 @@ def update_paper_config(updates: Dict[str, Any]) -> Dict[str, Any]:
             updates.get("min_conviction_score"),
             updates.get("risk_per_trade_pct"),
             updates.get("max_position_equity_pct"),
-            updates.get("max_adv_pct")
+            updates.get("max_adv_pct"),
+            updates.get("risk_appetite"),
+            updates.get("macro_gate_mode"),
+            updates.get("throttle_level")
         ))
         conn.commit()
         return get_paper_config()
@@ -711,13 +759,19 @@ def execute_single_paper_trade(
     try:
         cur = conn.cursor()
 
-        # Macro Regime check for BUY signals (unless forced)
-        if signal_type == "BUY" and not force:
+        # Macro Regime check for BUY signals (unless forced or bypassed by user risk config)
+        macro_size_mult = 1.0
+        macro_gate_mode = str(config.get("macro_gate_mode") or "STRICT").strip().upper()
+        if signal_type == "BUY" and not force and macro_gate_mode != "BYPASS":
             try:
                 from backend.app.services.macro_tracker import is_market_regime_bullish
                 market_bullish, macro_reason = is_market_regime_bullish(conn=conn, ticker=ticker)
                 if not market_bullish:
-                    return {"success": False, "status": "MACRO_BLOCKED", "message": f"Suppressed by macro gate: {macro_reason}"}
+                    if macro_gate_mode == "CAUTIOUS" and float(conviction_score or 0.0) >= 0.90:
+                        macro_size_mult = 0.5
+                        logger.info(f"[PAPER_TRADER] CAUTIOUS macro mode: permitting high-conviction {ticker} ({conviction_score:.2f}) at 50% size.")
+                    else:
+                        return {"success": False, "status": "MACRO_BLOCKED", "message": f"Suppressed by macro gate: {macro_reason}"}
                 elif "DEFENSIVE_EXEMPTION" in macro_reason:
                     logger.info(f"[PAPER_TRADER] {macro_reason}")
             except Exception as m_err:
@@ -843,6 +897,8 @@ def execute_single_paper_trade(
                 except Exception:
                     pass
 
+            if macro_size_mult != 1.0:
+                trade_alloc = trade_alloc * macro_size_mult
             trade_alloc = max(200.0, round(trade_alloc, 2))
 
         magic = int(config.get("mt5_magic", MIMIR_MAGIC))

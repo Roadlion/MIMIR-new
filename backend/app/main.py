@@ -174,6 +174,10 @@ async def casino_page(request: Request):
 async def live_trader_page(request: Request):
     return templates.TemplateResponse(request, "live_trader.html")
 
+@app.get("/throttle", response_class=HTMLResponse)
+async def throttle_page(request: Request):
+    return templates.TemplateResponse(request, "throttle.html")
+
 @app.get("/health")
 async def health():
     return {"status": "MIMIR is awake", "mode": settings.mode}

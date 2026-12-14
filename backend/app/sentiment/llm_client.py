@@ -76,13 +76,16 @@ def _build_payload(
     response_format: Optional[Dict],
     tools: Optional[List[Dict]],
     disable_thinking: bool,
-    stream: bool = False
+    stream: bool = False,
+    max_tokens: Optional[int] = None
 ) -> Dict:
     payload: Dict = {
         "model": provider["model"],
         "messages": messages,
         "temperature": temperature
     }
+    if max_tokens is not None and max_tokens > 0:
+        payload["max_tokens"] = int(max_tokens)
     if tools:
         payload["tools"] = tools
     if response_format:
@@ -103,7 +106,8 @@ def send_chat_completion(
     tools: Optional[List[Dict]] = None,
     return_full_message: bool = False,
     timeout: int = 60,
-    disable_thinking: bool = False
+    disable_thinking: bool = False,
+    max_tokens: Optional[int] = None
 ) -> str:
     """
     Unified LLM router that sends chat completion requests to DeepSeek,
@@ -117,7 +121,7 @@ def send_chat_completion(
     for provider in providers:
         logger.info(f"Attempting chat completion via {provider['name']} using model {provider['model']}...")
         payload = _build_payload(
-            provider, messages, temperature, response_format, tools, disable_thinking, stream=False
+            provider, messages, temperature, response_format, tools, disable_thinking, stream=False, max_tokens=max_tokens
         )
 
         for attempt in range(max_retries_per_provider):
@@ -189,7 +193,8 @@ def stream_chat_completion(
     response_format: Optional[Dict] = None,
     tools: Optional[List[Dict]] = None,
     timeout: int = 60,
-    disable_thinking: bool = False
+    disable_thinking: bool = False,
+    max_tokens: Optional[int] = None
 ) -> Iterator[str]:
     """
     Streaming variant of send_chat_completion yielding text delta chunks as they arrive.
@@ -202,7 +207,7 @@ def stream_chat_completion(
     for provider in providers:
         logger.info(f"Attempting streaming completion via {provider['name']} using model {provider['model']}...")
         payload = _build_payload(
-            provider, messages, temperature, response_format, tools, disable_thinking, stream=True
+            provider, messages, temperature, response_format, tools, disable_thinking, stream=True, max_tokens=max_tokens
         )
 
         for attempt in range(max_retries_per_provider):

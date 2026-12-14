@@ -2066,14 +2066,15 @@ def get_portfolio_advice(
         llm_kwargs: Dict[str, Any] = {
             "messages": ctx["messages"],
             "temperature": 0.3,
-            "timeout": 75
+            "timeout": 120
         }
         try:
             sig = inspect.signature(send_chat_completion)
-            if "disable_thinking" in sig.parameters or any(
-                p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values()
-            ):
+            has_varkw = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values())
+            if "disable_thinking" in sig.parameters or has_varkw:
                 llm_kwargs["disable_thinking"] = True
+            if "max_tokens" in sig.parameters or has_varkw:
+                llm_kwargs["max_tokens"] = 8192
         except (TypeError, ValueError):
             pass
 
@@ -2131,8 +2132,9 @@ async def stream_portfolio_advice(
                     for piece in stream_chat_completion(
                         messages=messages,
                         temperature=0.3,
-                        timeout=75,
-                        disable_thinking=True
+                        timeout=120,
+                        disable_thinking=True,
+                        max_tokens=8192
                     ):
                         q.put(("chunk", piece))
                     q.put(("eof", None))

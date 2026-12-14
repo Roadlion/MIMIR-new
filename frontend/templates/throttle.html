@@ -1,0 +1,460 @@
+{% extends "base.html" %}
+{% block title %}MIMIR // Risk Throttle{% endblock %}
+
+{% block head_extra %}
+<style>
+    .cockpit-shell {
+        background: radial-gradient(circle at 50% 0%, rgba(0, 229, 242, 0.08), transparent 60%),
+                    linear-gradient(180deg, #091318 0%, #050A0E 100%);
+        border: 1px solid #1A2A30;
+        box-shadow: inset 0 1px 0 rgba(255,255,255,0.04), 0 24px 60px rgba(0,0,0,0.65);
+    }
+    .throttle-housing {
+        background: linear-gradient(145deg, #0D1920 0%, #060C10 100%);
+        border: 2px solid #1E323A;
+        box-shadow: inset 0 6px 24px rgba(0,0,0,0.85), 0 0 30px rgba(0,0,0,0.6);
+    }
+    .throttle-track {
+        background: linear-gradient(90deg, #030709 0%, #0A1419 50%, #030709 100%);
+        border: 1px solid #1B2E36;
+        box-shadow: inset 0 0 18px rgba(0,0,0,0.95);
+    }
+    .plasma-fill {
+        transition: height 140ms cubic-bezier(0.22, 1, 0.36, 1), background 200ms ease, box-shadow 200ms ease;
+    }
+    .throttle-handle {
+        background: linear-gradient(180deg, #2D424B 0%, #16242A 48%, #0E181D 100%);
+        border: 2px solid #486773;
+        box-shadow: 0 10px 26px rgba(0,0,0,0.85), inset 0 2px 3px rgba(255,255,255,0.22), inset 0 -3px 6px rgba(0,0,0,0.7);
+        transition: top 140ms cubic-bezier(0.22, 1, 0.36, 1), border-color 180ms ease, box-shadow 180ms ease;
+        cursor: grab;
+        user-select: none;
+        touch-action: none;
+    }
+    .throttle-handle.dragging {
+        cursor: grabbing;
+        transition: none;
+    }
+    .handle-grip {
+        background-image: repeating-linear-gradient(
+            180deg,
+            rgba(255,255,255,0.14) 0px,
+            rgba(255,255,255,0.14) 2px,
+            rgba(0,0,0,0.45) 2px,
+            rgba(0,0,0,0.45) 5px
+        );
+    }
+    .hazard-11 {
+        background-image: repeating-linear-gradient(
+            -45deg,
+            rgba(255, 82, 82, 0.22) 0px,
+            rgba(255, 82, 82, 0.22) 6px,
+            rgba(255, 145, 0, 0.14) 6px,
+            rgba(255, 145, 0, 0.14) 12px
+        );
+    }
+    @keyframes overdrivePulse {
+        0%, 100% { box-shadow: 0 0 18px rgba(255, 82, 82, 0.45), inset 0 0 10px rgba(255, 145, 0, 0.35); }
+        50% { box-shadow: 0 0 34px rgba(255, 82, 82, 0.85), inset 0 0 18px rgba(255, 145, 0, 0.65); }
+    }
+    .overdrive-glow {
+        animation: overdrivePulse 1.1s infinite ease-in-out;
+    }
+    .detent-row {
+        transition: all 140ms ease;
+    }
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="max-w-5xl mx-auto space-y-6 font-mono">
+    <!-- Top Cockpit Bar -->
+    <div class="cockpit-shell rounded-2xl p-5 flex flex-col md:flex-row md:items-center justify-between gap-4">
+        <div>
+            <div class="flex items-center gap-3">
+                <span class="px-2.5 py-1 rounded text-[10px] font-bold tracking-widest bg-[#00E5F2]/15 border border-[#00E5F2]/40 text-[#00E5F2]">
+                    FLIGHT DECK // RISK QUADRANT
+                </span>
+                <span id="reactorStatusBadge" class="px-2.5 py-1 rounded text-[10px] font-bold bg-[#1A2A30] text-[#8BA4A8]">
+                    SYNCING...
+                </span>
+            </div>
+            <h1 class="text-2xl md:text-3xl font-black tracking-tight text-[#D6E5E3] mt-2">
+                MIMIR THRUST THROTTLE
+            </h1>
+            <p class="text-xs text-[#8BA4A8] mt-1">
+                Drag the thrust lever, click a detent, or use <span class="text-[#00E5F2]">&uarr;/&darr;</span> keys. Notch <span class="text-[#FF5252] font-bold">11</span> engages full Overdrive.
+            </p>
+        </div>
+
+        <div class="flex flex-wrap items-center gap-2.5">
+            <a href="/alerts" class="px-3 py-2 rounded-lg border border-[#1A2A30] bg-[#081115] hover:border-[#00A6B2] text-xs text-[#D6E5E3] transition flex items-center gap-2">
+                <i class="fas fa-bell text-[#00E5F2]"></i> Trade Alerts
+            </a>
+            <button id="toggleAutoExecBtn" type="button" class="px-3 py-2 rounded-lg border border-[#1A2A30] bg-[#081115] text-xs font-bold transition flex items-center gap-2">
+                <i class="fas fa-power-off"></i> <span id="toggleAutoExecText">REACTOR: --</span>
+            </button>
+        </div>
+    </div>
+
+    <!-- Main Cockpit Grid -->
+    <div class="grid grid-cols-1 lg:grid-cols-12 gap-6">
+        <!-- Left: Physical Spaceship Throttle Quadrant -->
+        <div class="lg:col-span-6 cockpit-shell rounded-2xl p-6 flex flex-col items-center">
+            <div class="w-full flex items-center justify-between mb-4">
+                <span class="text-[11px] uppercase tracking-widest text-[#8BA4A8] font-bold">
+                    <i class="fas fa-rocket text-[#00E5F2] mr-1.5"></i> Thrust Quadrant (01 &ndash; 11)
+                </span>
+                <span id="zoneLabel" class="text-[11px] font-bold px-2.5 py-0.5 rounded bg-[#00A6B2]/20 text-[#00E5F2] border border-[#00A6B2]/40">
+                    BALANCED CRUISE
+                </span>
+            </div>
+
+            <div class="throttle-housing rounded-2xl p-5 w-full max-w-md flex items-stretch gap-5 relative">
+                <!-- Detent Scale 11 -> 1 -->
+                <div id="detentList" class="flex-1 flex flex-col justify-between py-2 select-none">
+                    <!-- Populated by JS -->
+                </div>
+
+                <!-- Vertical Mechanical Rail + Draggable Handle -->
+                <div class="w-24 flex flex-col items-center relative">
+                    <div id="throttleRail" class="throttle-track w-10 h-[440px] rounded-full relative overflow-hidden">
+                        <!-- Plasma Exhaust Fill from bottom -->
+                        <div id="plasmaFill" class="plasma-fill absolute bottom-0 left-0 right-0 rounded-b-full" style="height: 40%;"></div>
+                        <!-- Center guide slit -->
+                        <div class="absolute inset-y-3 left-1/2 -translate-x-1/2 w-1 bg-black/80 rounded-full pointer-events-none"></div>
+                    </div>
+
+                    <!-- Draggable T-Bar Handle -->
+                    <div id="throttleHandle" class="throttle-handle absolute left-1/2 -translate-x-1/2 w-24 h-12 rounded-xl flex items-center justify-between px-2.5 z-20" style="top: 220px;">
+                        <span id="handleLedLeft" class="w-2 h-2 rounded-full bg-[#00E5F2]"></span>
+                        <div class="flex flex-col items-center justify-center w-12">
+                            <div class="handle-grip w-11 h-4 rounded-sm border border-black/60"></div>
+                            <span id="handleLevelText" class="text-[10px] font-black text-white tracking-widest mt-0.5">05</span>
+                        </div>
+                        <span id="handleLedRight" class="w-2 h-2 rounded-full bg-[#00E5F2]"></span>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Quick Thrust Buttons -->
+            <div class="grid grid-cols-3 gap-2.5 w-full max-w-md mt-5">
+                <button type="button" onclick="setThrottle(2, true)" class="py-2 px-3 rounded-lg bg-[#081115] border border-[#1A2A30] hover:border-[#00E676] text-[#8BA4A8] hover:text-[#00E676] text-[11px] font-bold transition">
+                    IDLE (02)
+                </button>
+                <button type="button" onclick="setThrottle(5, true)" class="py-2 px-3 rounded-lg bg-[#081115] border border-[#1A2A30] hover:border-[#00E5F2] text-[#8BA4A8] hover:text-[#00E5F2] text-[11px] font-bold transition">
+                    CRUISE (05)
+                </button>
+                <button type="button" onclick="setThrottle(11, true)" class="py-2 px-3 rounded-lg hazard-11 border border-[#FF5252]/60 hover:border-[#FF5252] text-[#FF5252] text-[11px] font-black tracking-wider transition">
+                    CRANK TO 11
+                </button>
+            </div>
+        </div>
+
+        <!-- Right: Live Telemetry & Engage Controls -->
+        <div class="lg:col-span-6 flex flex-col gap-5">
+            <!-- Big Digital Thrust Readout -->
+            <div id="readoutCard" class="cockpit-shell rounded-2xl p-6 flex items-center justify-between">
+                <div>
+                    <div class="text-[11px] text-[#8BA4A8] uppercase tracking-widest">Selected Thrust Level</div>
+                    <div class="flex items-baseline gap-3 mt-1">
+                        <span id="bigLevelNum" class="text-6xl font-black text-[#00E5F2]">05</span>
+                        <span class="text-lg text-[#4A6A70] font-bold">/ 11</span>
+                    </div>
+                    <div id="bigLevelName" class="text-sm font-bold text-[#D6E5E3] mt-1">BALANCED CRUISE</div>
+                </div>
+                <div class="text-right">
+                    <div class="text-[10px] text-[#8BA4A8] uppercase">Reactor Risk / Trade</div>
+                    <div id="bigRiskPct" class="text-3xl font-black text-[#00E676] mt-1">1.00%</div>
+                    <div id="dirtyIndicator" class="text-[10px] text-[#8BA4A8] mt-1">SYNCED WITH CORE</div>
+                </div>
+            </div>
+
+            <!-- Parameter Telemetry Grid -->
+            <div class="cockpit-shell rounded-2xl p-6 space-y-4">
+                <div class="flex items-center justify-between border-b border-[#1A2A30] pb-2.5">
+                    <span class="text-xs font-bold text-[#D6E5E3] uppercase tracking-wider">
+                        <i class="fas fa-microchip text-[#00E5F2] mr-1.5"></i> Flight Computer Parameters
+                    </span>
+                    <span id="macroGateBadge" class="text-[10px] font-bold px-2 py-0.5 rounded bg-[#1A2A30] text-[#D6E5E3]">
+                        MACRO: CAUTIOUS
+                    </span>
+                </div>
+
+                <div class="grid grid-cols-2 gap-3 text-xs">
+                    <div class="bg-[#060D11] border border-[#1A2A30] rounded-xl p-3">
+                        <div class="text-[10px] text-[#8BA4A8]">MIN CONVICTION</div>
+                        <div id="telConviction" class="text-lg font-bold text-[#00E5F2] mt-0.5">0.85</div>
+                    </div>
+                    <div class="bg-[#060D11] border border-[#1A2A30] rounded-xl p-3">
+                        <div class="text-[10px] text-[#8BA4A8]">MAX OPEN POSITIONS</div>
+                        <div id="telMaxPos" class="text-lg font-bold text-[#D6E5E3] mt-0.5">15</div>
+                    </div>
+                    <div class="bg-[#060D11] border border-[#1A2A30] rounded-xl p-3">
+                        <div class="text-[10px] text-[#8BA4A8]">SECTOR CAP (COUNT / NAV)</div>
+                        <div id="telSector" class="text-lg font-bold text-[#D6E5E3] mt-0.5">2 / 20%</div>
+                    </div>
+                    <div class="bg-[#060D11] border border-[#1A2A30] rounded-xl p-3">
+                        <div class="text-[10px] text-[#8BA4A8]">SPY 50-SMA GATE</div>
+                        <div id="telMacro" class="text-lg font-bold text-[#FF9100] mt-0.5">CAUTIOUS</div>
+                    </div>
+                </div>
+
+                <div id="overdriveWarning" class="hidden hazard-11 border border-[#FF5252]/60 rounded-xl p-3 text-[11px] text-[#FFD5D5]">
+                    <div class="font-black text-[#FF5252] uppercase tracking-wider flex items-center gap-1.5">
+                        <i class="fas fa-triangle-exclamation"></i> Overdrive 11 Engaged
+                    </div>
+                    <p class="mt-1 text-[#D6E5E3]">
+                        Macro SPY 50-SMA gate is bypassed and conviction floor drops to 0.60 at 3.00% risk/trade.
+                        Hull armor (1.5% daily drawdown circuit breaker &amp; ADV liquidity cap) remains active.
+                    </p>
+                </div>
+
+                <button id="engageBtn" type="button" class="w-full py-3.5 rounded-xl font-black tracking-widest text-sm uppercase bg-gradient-to-r from-[#00A6B2] to-[#00E5F2] text-[#041014] hover:brightness-110 transition shadow-[0_0_24px_rgba(0,229,242,0.3)] flex items-center justify-center gap-2">
+                    <i class="fas fa-bolt"></i> <span id="engageBtnText">ENGAGE THRUST LEVEL 05</span>
+                </button>
+                <div id="saveFeedback" class="text-center text-[11px] h-4 text-[#00E676]"></div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<script>
+const THROTTLE_MAP = {
+    1:  { name: "DOCKED IDLE",      appetite: "CONSERVATIVE", risk: 0.25, conv: 0.95, maxPos: 4,  secCnt: 1, secPct: 10, macro: "STRICT",   color: "#00E676" },
+    2:  { name: "LOW ORBIT",        appetite: "CONSERVATIVE", risk: 0.40, conv: 0.92, maxPos: 6,  secCnt: 1, secPct: 12, macro: "STRICT",   color: "#00E676" },
+    3:  { name: "CONSERVATIVE",     appetite: "CONSERVATIVE", risk: 0.50, conv: 0.90, maxPos: 8,  secCnt: 2, secPct: 15, macro: "STRICT",   color: "#00E676" },
+    4:  { name: "GUARDED CRUISE",   appetite: "CONSERVATIVE", risk: 0.75, conv: 0.88, maxPos: 12, secCnt: 2, secPct: 18, macro: "STRICT",   color: "#00E5F2" },
+    5:  { name: "BALANCED CRUISE",  appetite: "BALANCED",     risk: 1.00, conv: 0.85, maxPos: 15, secCnt: 2, secPct: 20, macro: "CAUTIOUS", color: "#00E5F2" },
+    6:  { name: "ENGAGED",          appetite: "BALANCED",     risk: 1.25, conv: 0.82, maxPos: 16, secCnt: 3, secPct: 22, macro: "CAUTIOUS", color: "#00E5F2" },
+    7:  { name: "BRISK THRUST",     appetite: "BALANCED",     risk: 1.50, conv: 0.78, maxPos: 18, secCnt: 3, secPct: 25, macro: "CAUTIOUS", color: "#38BDF8" },
+    8:  { name: "TURBO",            appetite: "AGGRESSIVE",   risk: 1.75, conv: 0.75, maxPos: 20, secCnt: 3, secPct: 28, macro: "BYPASS",   color: "#FF9100" },
+    9:  { name: "AFTERBURNER",      appetite: "AGGRESSIVE",   risk: 2.25, conv: 0.70, maxPos: 22, secCnt: 4, secPct: 32, macro: "BYPASS",   color: "#FF9100" },
+    10: { name: "MAX THRUST",       appetite: "AGGRESSIVE",   risk: 2.75, conv: 0.65, maxPos: 25, secCnt: 4, secPct: 35, macro: "BYPASS",   color: "#FF6D00" },
+    11: { name: "OVERDRIVE // 11",  appetite: "AGGRESSIVE",   risk: 3.00, conv: 0.60, maxPos: 30, secCnt: 5, secPct: 40, macro: "BYPASS",   color: "#FF5252" }
+};
+
+let currentLevel = 5;
+let savedLevel = 5;
+let isEnabled = true;
+let isDragging = false;
+
+const rail = document.getElementById("throttleRail");
+const handle = document.getElementById("throttleHandle");
+const plasmaFill = document.getElementById("plasmaFill");
+const detentList = document.getElementById("detentList");
+
+function renderDetents() {
+    detentList.innerHTML = "";
+    for (let lvl = 11; lvl >= 1; lvl--) {
+        const cfg = THROTTLE_MAP[lvl];
+        const is11 = lvl === 11;
+        const row = document.createElement("button");
+        row.type = "button";
+        row.dataset.lvl = lvl;
+        row.className = `detent-row w-full flex items-center justify-between px-2.5 py-1 rounded text-left border ${
+            is11 ? "hazard-11 border-[#FF5252]/40" : "border-transparent hover:border-[#1A2A30] hover:bg-[#0A161C]"
+        }`;
+        row.innerHTML = `
+            <span class="flex items-center gap-2">
+                <span class="w-5 text-[11px] font-black" style="color:${cfg.color}">${String(lvl).padStart(2, "0")}</span>
+                <span class="text-[10px] font-bold ${is11 ? "text-[#FF5252]" : "text-[#8BA4A8]"}">${cfg.name}</span>
+            </span>
+            <span class="text-[10px] text-[#4A6A70]">${cfg.risk.toFixed(2)}%</span>
+        `;
+        row.addEventListener("click", () => setThrottle(lvl, false));
+        detentList.appendChild(row);
+    }
+}
+
+function levelToTopPx(lvl) {
+    const railH = rail.clientHeight || 440;
+    const handleH = handle.clientHeight || 48;
+    const usable = railH - handleH;
+    const frac = (lvl - 1) / 10; // 1 -> bottom, 11 -> top
+    return Math.round(usable * (1 - frac));
+}
+
+function clientYToLevel(clientY) {
+    const rect = rail.getBoundingClientRect();
+    const handleH = handle.clientHeight || 48;
+    const usable = rect.height - handleH;
+    const rel = Math.max(0, Math.min(usable, clientY - rect.top - handleH / 2));
+    const frac = 1 - (rel / usable);
+    return Math.max(1, Math.min(11, Math.round(1 + frac * 10)));
+}
+
+function setThrottle(lvl, autoEngage = false) {
+    currentLevel = Math.max(1, Math.min(11, parseInt(lvl, 10) || 5));
+    const cfg = THROTTLE_MAP[currentLevel];
+    const topPx = levelToTopPx(currentLevel);
+    const fillPct = Math.round(((currentLevel - 1) / 10) * 88 + 12);
+
+    handle.style.top = `${topPx}px`;
+    handle.style.borderColor = cfg.color;
+    document.getElementById("handleLedLeft").style.backgroundColor = cfg.color;
+    document.getElementById("handleLedRight").style.backgroundColor = cfg.color;
+    document.getElementById("handleLevelText").innerText = String(currentLevel).padStart(2, "0");
+
+    plasmaFill.style.height = `${fillPct}%`;
+    plasmaFill.style.background = `linear-gradient(180deg, ${cfg.color} 0%, ${cfg.color}55 60%, #051014 100%)`;
+    plasmaFill.style.boxShadow = `0 0 ${8 + currentLevel * 2}px ${cfg.color}`;
+
+    // Highlight active detent
+    document.querySelectorAll(".detent-row").forEach((el) => {
+        const active = parseInt(el.dataset.lvl, 10) === currentLevel;
+        el.classList.toggle("bg-[#0E1E26]", active && currentLevel < 11);
+        el.classList.toggle("border-[#00E5F2]/50", active && currentLevel < 11);
+    });
+
+    // Update telemetry readout
+    const padded = String(currentLevel).padStart(2, "0");
+    document.getElementById("bigLevelNum").innerText = padded;
+    document.getElementById("bigLevelNum").style.color = cfg.color;
+    document.getElementById("bigLevelName").innerText = cfg.name;
+    document.getElementById("zoneLabel").innerText = cfg.name;
+    document.getElementById("zoneLabel").style.color = cfg.color;
+    document.getElementById("zoneLabel").style.borderColor = `${cfg.color}66`;
+    document.getElementById("bigRiskPct").innerText = `${cfg.risk.toFixed(2)}%`;
+    document.getElementById("bigRiskPct").style.color = cfg.color;
+    document.getElementById("telConviction").innerText = cfg.conv.toFixed(2);
+    document.getElementById("telMaxPos").innerText = cfg.maxPos;
+    document.getElementById("telSector").innerText = `${cfg.secCnt} / ${cfg.secPct}%`;
+    document.getElementById("telMacro").innerText = cfg.macro;
+    document.getElementById("macroGateBadge").innerText = `MACRO: ${cfg.macro}`;
+    document.getElementById("engageBtnText").innerText = `ENGAGE THRUST LEVEL ${padded}`;
+
+    const is11 = currentLevel === 11;
+    document.getElementById("overdriveWarning").classList.toggle("hidden", !is11);
+    document.getElementById("readoutCard").classList.toggle("overdrive-glow", is11);
+    handle.classList.toggle("overdrive-glow", is11);
+
+    const dirtyEl = document.getElementById("dirtyIndicator");
+    if (currentLevel !== savedLevel) {
+        dirtyEl.innerText = "UNSAVED — CLICK ENGAGE";
+        dirtyEl.className = "text-[10px] text-[#FF9100] font-bold mt-1";
+    } else {
+        dirtyEl.innerText = "SYNCED WITH CORE";
+        dirtyEl.className = "text-[10px] text-[#00E676] mt-1";
+    }
+
+    if (autoEngage) {
+        engageThrottle();
+    }
+}
+
+async function engageThrottle() {
+    const cfg = THROTTLE_MAP[currentLevel];
+    const fb = document.getElementById("saveFeedback");
+    fb.innerText = "Transmitting thrust parameters...";
+    fb.className = "text-center text-[11px] h-4 text-[#00E5F2]";
+
+    const payload = {
+        throttle_level: currentLevel,
+        risk_appetite: cfg.appetite,
+        macro_gate_mode: cfg.macro,
+        risk_per_trade_pct: cfg.risk,
+        min_conviction_score: cfg.conv,
+        max_open_positions: cfg.maxPos,
+        max_positions_per_sector: cfg.secCnt,
+        max_sector_exposure_pct: cfg.secPct,
+        position_size_type: "RISK_PARITY"
+    };
+
+    try {
+        const res = await fetch("/api/v1/paper-trading/config", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(payload)
+        });
+        if (!res.ok) throw new Error("API error");
+        savedLevel = currentLevel;
+        setThrottle(currentLevel, false);
+        fb.innerText = `Thrust Level ${String(currentLevel).padStart(2, "0")} (${cfg.name}) locked in.`;
+        fb.className = "text-center text-[11px] h-4 text-[#00E676]";
+    } catch (err) {
+        fb.innerText = "Failed to engage throttle: " + err.message;
+        fb.className = "text-center text-[11px] h-4 text-[#FF5252]";
+    }
+}
+
+function updateReactorButtons() {
+    const badge = document.getElementById("reactorStatusBadge");
+    const btn = document.getElementById("toggleAutoExecBtn");
+    const txt = document.getElementById("toggleAutoExecText");
+    if (isEnabled) {
+        badge.innerText = "THRUST ONLINE";
+        badge.className = "px-2.5 py-1 rounded text-[10px] font-bold bg-[#00E676]/20 border border-[#00E676]/40 text-[#00E676]";
+        btn.className = "px-3 py-2 rounded-lg border border-[#00E676]/50 bg-[#00E676]/10 text-[#00E676] text-xs font-bold transition flex items-center gap-2";
+        txt.innerText = "REACTOR: ON";
+    } else {
+        badge.innerText = "REACTOR PAUSED";
+        badge.className = "px-2.5 py-1 rounded text-[10px] font-bold bg-[#FF5252]/20 border border-[#FF5252]/40 text-[#FF5252]";
+        btn.className = "px-3 py-2 rounded-lg border border-[#FF5252]/50 bg-[#FF5252]/10 text-[#FF5252] text-xs font-bold transition flex items-center gap-2";
+        txt.innerText = "REACTOR: OFF";
+    }
+}
+
+async function loadThrottleConfig() {
+    try {
+        const res = await fetch("/api/v1/paper-trading/config");
+        const data = await res.json();
+        isEnabled = Boolean(data.is_enabled);
+        savedLevel = Math.max(1, Math.min(11, parseInt(data.throttle_level || 5, 10)));
+        updateReactorButtons();
+        setThrottle(savedLevel, false);
+    } catch (e) {
+        setThrottle(5, false);
+    }
+}
+
+// Drag & Pointer handlers
+handle.addEventListener("pointerdown", (e) => {
+    isDragging = true;
+    handle.classList.add("dragging");
+    handle.setPointerCapture(e.pointerId);
+});
+
+handle.addEventListener("pointermove", (e) => {
+    if (!isDragging) return;
+    const lvl = clientYToLevel(e.clientY);
+    if (lvl !== currentLevel) setThrottle(lvl, false);
+});
+
+handle.addEventListener("pointerup", () => {
+    if (!isDragging) return;
+    isDragging = false;
+    handle.classList.remove("dragging");
+});
+
+rail.addEventListener("click", (e) => {
+    setThrottle(clientYToLevel(e.clientY), false);
+});
+
+document.addEventListener("keydown", (e) => {
+    if (e.key === "ArrowUp") {
+        e.preventDefault();
+        setThrottle(currentLevel + 1, false);
+    } else if (e.key === "ArrowDown") {
+        e.preventDefault();
+        setThrottle(currentLevel - 1, false);
+    }
+});
+
+document.getElementById("engageBtn").addEventListener("click", engageThrottle);
+document.getElementById("toggleAutoExecBtn").addEventListener("click", async () => {
+    const res = await fetch("/api/v1/paper-trading/config", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ is_enabled: !isEnabled })
+    });
+    if (res.ok) {
+        isEnabled = !isEnabled;
+        updateReactorButtons();
+    }
+});
+
+renderDetents();
+loadThrottleConfig();
+</script>
+{% endblock %}

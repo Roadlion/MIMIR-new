@@ -114,21 +114,47 @@ def query_portfolio(ticker: str = None, days_back: int = None, limit: int = None
         {limit_clause}
     """
     try:
+        from backend.app.routers.portfolio import get_portfolio
+        portfolio_data = get_portfolio({"id": int(user_id)})
+        holdings_map = (portfolio_data or {}).get("holdings", {})
+        active_holdings = []
+        for t_sym, h in sorted(holdings_map.items()):
+            qty = float(h.get("quantity") or 0.0)
+            if qty <= 1e-6:
+                continue
+            if ticker and t_sym.upper() != ticker.upper():
+                continue
+            active_holdings.append({
+                "ticker": t_sym,
+                "quantity": round(qty, 6),
+                "avg_buy_price": round(float(h.get("avg_buy_price") or 0.0), 4),
+                "current_price": round(float(h.get("current_price") or 0.0), 4),
+                "current_value": round(float(h.get("current_value") or 0.0), 2),
+                "profit_loss": round(float(h.get("profit_loss") or 0.0), 2),
+                "profit_loss_pct": round(float(h.get("profit_loss_pct") or 0.0), 2),
+            })
+
         conn = get_db_connection()
         cur = conn.cursor()
         cur.execute(query, params)
         results = cur.fetchall()
         cur.close()
         conn.close()
-        if not results:
+        if not results and not active_holdings:
             return "Portfolio is currently empty or no matching transactions found."
         clean_results = []
-        for r in results:
+        tx_rows = results if (ticker or limit) else results[:25]
+        for r in tx_rows:
             d = dict(r)
             if d.get("quantity") is not None:
                 d["quantity"] = round(float(d["quantity"]), 6)
             clean_results.append(d)
-        return json.dumps(clean_results, default=str)
+        return json.dumps({
+            "active_holdings_count": len(active_holdings),
+            "active_holdings": active_holdings,
+            "recent_transactions_count": len(results),
+            "recent_transactions": clean_results
+        }, default=str)
     except Exception as e:
         return f"Error querying portfolio: {e}"
 

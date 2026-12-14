@@ -5,6 +5,7 @@ import time
 import csv
 import math
 from datetime import datetime
+from typing import Optional
 import MetaTrader5 as mt5
 
 if hasattr(sys.stdout, "reconfigure"):
@@ -151,88 +152,81 @@ def parse_bar_time(raw_time) -> str:
     except (OSError, ValueError, OverflowError, TypeError):
         return None
 
+_MAX_BIGINT = 9223372036854775807
+
+
+def _parse_mt5_rate_row(b_symbol: str, bar) -> Optional[list]:
+    """Validates and converts a single MT5 rate bar into [ticker, bar_time, open, high, low, close, vol]."""
+    bar_time = parse_bar_time(bar['time'])
+    if not bar_time:
+        return None
+
+    open_val = float(bar['open'])
+    high_val = float(bar['high'])
+    low_val = float(bar['low'])
+    close_val = float(bar['close'])
+
+    if not (math.isfinite(open_val) and math.isfinite(high_val) and math.isfinite(low_val) and math.isfinite(close_val)):
+        return None
+    if open_val <= 0.0 or high_val <= 0.0 or low_val <= 0.0 or close_val <= 0.0:
+        return None
+    if high_val < low_val:
+        return None
+    if open_val > 1e12 or high_val > 1e12 or low_val > 1e12 or close_val > 1e12:
+        return None
+
+    vol = 0
+    try:
+        raw_tv = int(bar['tick_volume'])
+        if raw_tv == 18446744073709551615 or raw_tv < 0:
+            vol = 0
+        elif raw_tv > _MAX_BIGINT:
+            vol = _MAX_BIGINT
+        else:
+            vol = raw_tv
+    except (ValueError, TypeError, OverflowError):
+        vol = 0
+
+    if vol == 0 and hasattr(bar, 'dtype') and 'real_volume' in bar.dtype.names:
+        try:
+            raw_rv = int(bar['real_volume'])
+            if 0 < raw_rv <= _MAX_BIGINT and raw_rv != 18446744073709551615:
+                vol = raw_rv
+        except (ValueError, TypeError, OverflowError):
+            pass
+
+    display_symbol = symbol_map.get(b_symbol, b_symbol)
+    return [display_symbol, bar_time, open_val, high_val, low_val, close_val, vol]
+
+
+def _dedupe_and_sort_rows(batch_rows: list) -> list:
+    """Deduplicates and sorts rows by (ticker, timestamp) for deterministic PostgreSQL lock ordering."""
+    seen = set()
+    deduped = []
+    for r in batch_rows:
+        key = (r[0], r[1])
+        if key not in seen:
+            seen.add(key)
+            deduped.append(r)
+    return sorted(deduped, key=lambda x: (x[0], x[1]))
+
+
 def fetch_and_log():
     log_time = datetime.now().strftime('%H:%M:%S')
     batch_rows = []
-    
-    # Maximum signed 64-bit integer supported by PostgreSQL BIGINT
-    MAX_BIGINT = 9223372036854775807
-    
+
     for b_symbol in active_symbols:
         try:
             rates = mt5.copy_rates_from_pos(b_symbol, mt5.TIMEFRAME_M1, 0, 1)
-            
             if rates is not None and len(rates) > 0:
-                bar = rates[0]
-                bar_time = parse_bar_time(bar['time'])
-                if not bar_time:
-                    # Skip corrupt or uninitialized bar timestamps (do not fabricate fake current time)
-                    continue
-
-                open_val = float(bar['open'])
-                high_val = float(bar['high'])
-                low_val = float(bar['low'])
-                close_val = float(bar['close'])
-
-                # Validate price finiteness and sanity
-                if not (math.isfinite(open_val) and math.isfinite(high_val) and math.isfinite(low_val) and math.isfinite(close_val)):
-                    continue
-                if open_val <= 0.0 or high_val <= 0.0 or low_val <= 0.0 or close_val <= 0.0:
-                    continue
-                if high_val < low_val:
-                    continue
-                if open_val > 1e12 or high_val > 1e12 or low_val > 1e12 or close_val > 1e12:
-                    continue
-
-                # Guard against PostgreSQL BIGINT overflow (signed 64-bit max: 9,223,372,036,854,775,807)
-                # MT5 returns np.uint64 which can be (ulong)-1 (18446744073709551615) or exceed 2^63 - 1
-                vol = 0
-                try:
-                    raw_tv = int(bar['tick_volume'])
-                    if raw_tv == 18446744073709551615 or raw_tv < 0:
-                        vol = 0
-                    elif raw_tv > MAX_BIGINT:
-                        vol = MAX_BIGINT
-                    else:
-                        vol = raw_tv
-                except (ValueError, TypeError, OverflowError):
-                    vol = 0
-
-                # If tick_volume is 0, check real_volume if available
-                if vol == 0 and hasattr(bar, 'dtype') and 'real_volume' in bar.dtype.names:
-                    try:
-                        raw_rv = int(bar['real_volume'])
-                        if 0 < raw_rv <= MAX_BIGINT and raw_rv != 18446744073709551615:
-                            vol = raw_rv
-                    except (ValueError, TypeError, OverflowError):
-                        pass
-
-                display_symbol = symbol_map.get(b_symbol, b_symbol)
-                
-                batch_rows.append([
-                    display_symbol,
-                    bar_time,
-                    open_val,
-                    high_val,
-                    low_val,
-                    close_val,
-                    vol
-                ])
-            else:
-                pass
+                row = _parse_mt5_rate_row(b_symbol, rates[0])
+                if row:
+                    batch_rows.append(row)
         except Exception as sym_err:
             print(f"[DATA WARNING] Skipping {b_symbol} due to parse error: {sym_err}")
-            
+
     if batch_rows:
-        # Deduplicate and sort batch_rows by (ticker, timestamp) to enforce deterministic PostgreSQL lock ordering
-        seen = set()
-        deduped_rows = []
-        for r in batch_rows:
-            key = (r[0], r[1])
-            if key not in seen:
-                seen.add(key)
-                deduped_rows.append(r)
-        sorted_rows = sorted(deduped_rows, key=lambda x: (x[0], x[1]))
+        sorted_rows = _dedupe_and_sort_rows(batch_rows)
 
         max_retries = 3
         for attempt in range(max_retries):
@@ -297,6 +291,72 @@ def fetch_and_log():
                     print(f"[DB ERROR] {e}")
                     break
 
+
+def fetch_and_log_hourly(bars_count: int = 2):
+    """Fetches MT5 H1 bars and upserts them into mimir_hourly_ohlcv (powers v_mimir_daily_ohlcv)."""
+    log_time = datetime.now().strftime('%H:%M:%S')
+    batch_rows = []
+
+    for b_symbol in active_symbols:
+        try:
+            rates = mt5.copy_rates_from_pos(b_symbol, mt5.TIMEFRAME_H1, 0, bars_count)
+            if rates is not None and len(rates) > 0:
+                for bar in rates:
+                    row = _parse_mt5_rate_row(b_symbol, bar)
+                    if row:
+                        batch_rows.append(row)
+        except Exception as sym_err:
+            print(f"[HOURLY DATA WARNING] Skipping {b_symbol}: {sym_err}")
+
+    if not batch_rows:
+        return
+
+    sorted_rows = _dedupe_and_sort_rows(batch_rows)
+    max_retries = 3
+    for attempt in range(max_retries):
+        conn = None
+        try:
+            conn = get_db_connection()
+            cur = conn.cursor()
+            sql = f"""
+            INSERT INTO {settings.mimir_schema}.mimir_hourly_ohlcv
+            (ticker, timestamp, open, high, low, close, volume)
+            VALUES %s
+            ON CONFLICT (ticker, timestamp) DO UPDATE
+            SET open = EXCLUDED.open,
+                high = EXCLUDED.high,
+                low = EXCLUDED.low,
+                close = EXCLUDED.close,
+                volume = EXCLUDED.volume,
+                scraped_at = NOW();
+            """
+            # Batch in chunks of 2000 so initial backfills don't hold long locks
+            for i in range(0, len(sorted_rows), 2000):
+                execute_values(cur, sql, sorted_rows[i:i + 2000])
+            conn.commit()
+            cur.close()
+            conn.close()
+            print(f"--- Updated mimir_hourly_ohlcv at {log_time} ({len(sorted_rows)} H1 bars) ---")
+            break
+        except Exception as e:
+            if conn:
+                try:
+                    conn.rollback()
+                    conn.close()
+                except Exception:
+                    pass
+            err_lower = str(e).lower()
+            is_transient_lock = (
+                "deadlock" in err_lower
+                or "lock timeout" in err_lower
+                or "canceling statement" in err_lower
+            )
+            if is_transient_lock and attempt < max_retries - 1:
+                time.sleep(0.5 * (attempt + 1))
+            else:
+                print(f"[HOURLY DB ERROR] {e}")
+                break
+
 def main():
     # --- 2. Connect to MT5 ---
     if not mt5.initialize():
@@ -325,10 +385,12 @@ def main():
     print("\n[STARTING] Pulling initial batch immediately...")
     try:
         fetch_and_log()
+        fetch_and_log_hourly(bars_count=24)
     except Exception as init_err:
         print(f"[INIT PULL ERROR] {init_err}")
 
-    print("\n[RUNNING] Initial pull done. Now entering 1-minute clock sync loop...")
+    print("\n[RUNNING] Initial pull done. Now entering 1-minute clock sync loop (H1 every 15m)...")
+    minute_counter = 0
 
     try:
         while _running:
@@ -343,8 +405,11 @@ def main():
                 break
 
             # Trigger every turnaround minute
+            minute_counter += 1
             try:
                 fetch_and_log()
+                if minute_counter % 15 == 0:
+                    fetch_and_log_hourly(bars_count=2)
             except Exception as loop_err:
                 print(f"[LOOP FETCH ERROR] {loop_err}")
 
