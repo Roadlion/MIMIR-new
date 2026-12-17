@@ -16,9 +16,9 @@ logger = logging.getLogger(__name__)
 
 # In-memory cache for /summary endpoint: (days, region, country) -> (timestamp, response_data)
 _summary_cache = {}
+# In-memory cache for /assets endpoint: days -> (timestamp, response_data)
+_assets_cache = {}
 CACHE_TTL_SECONDS = 300  # ponytail: matches 5-min scrape cycle, was 60s
-_assets_cache = {"ts": 0.0, "data": None}
-ASSETS_CACHE_TTL_SECONDS = 600
 
 
 @router.get("/social/feed")
@@ -32,53 +32,53 @@ def get_social_feed(
     """Fetch aggregated social media chatter with pagination and filters."""
     conn = get_db_connection_dict()
     cur = conn.cursor()
-    try:
-        where_clauses = []
-        params = []
+    
+    where_clauses = []
+    params = []
+    
+    if platform:
+        where_clauses.append("platform = %s")
+        params.append(platform)
         
-        if platform:
-            where_clauses.append("platform = %s")
-            params.append(platform)
-            
-        if ticker:
-            where_clauses.append("ticker = %s")
-            params.append(ticker.upper().strip())
-            
-        if search:
-            where_clauses.append("(ticker ILIKE %s OR asset_name ILIKE %s OR summary_text ILIKE %s)")
-            params.extend([f"%{search}%", f"%{search}%", f"%{search}%"])
-            
-        where_str = ""
-        if where_clauses:
-            where_str = "WHERE " + " AND ".join(where_clauses)
-            
-        # Count query
-        count_sql = f"SELECT COUNT(*) FROM yggdrasil.mimir_social_chatter {where_str}"
-        cur.execute(count_sql, params)
-        total_count = cur.fetchone()["count"]
+    if ticker:
+        where_clauses.append("ticker = %s")
+        params.append(ticker.upper().strip())
         
-        # Data query
-        offset = (page - 1) * limit
-        data_sql = f"""
-            SELECT id, platform, channel, ticker, asset_name, bucket_ts, 
-                   sentiment_score, confidence, post_count, engagement_score, summary_text
-            FROM yggdrasil.mimir_social_chatter
-            {where_str}
-            ORDER BY bucket_ts DESC
-            LIMIT %s OFFSET %s
-        """
-        cur.execute(data_sql, params + [limit, offset])
-        rows = cur.fetchall()
+    if search:
+        where_clauses.append("(ticker ILIKE %s OR asset_name ILIKE %s OR summary_text ILIKE %s)")
+        params.extend([f"%{search}%", f"%{search}%", f"%{search}%"])
         
-        return {
-            "total": total_count,
-            "page": page,
-            "limit": limit,
-            "data": [dict(r) for r in rows]
-        }
-    finally:
-        cur.close()
-        conn.close()
+    where_str = ""
+    if where_clauses:
+        where_str = "WHERE " + " AND ".join(where_clauses)
+        
+    # Count query
+    count_sql = f"SELECT COUNT(*) FROM yggdrasil.mimir_social_chatter {where_str}"
+    cur.execute(count_sql, params)
+    total_count = cur.fetchone()["count"]
+    
+    # Data query
+    offset = (page - 1) * limit
+    data_sql = f"""
+        SELECT id, platform, channel, ticker, asset_name, bucket_ts, 
+               sentiment_score, confidence, post_count, engagement_score, summary_text
+        FROM yggdrasil.mimir_social_chatter
+        {where_str}
+        ORDER BY bucket_ts DESC
+        LIMIT %s OFFSET %s
+    """
+    cur.execute(data_sql, params + [limit, offset])
+    rows = cur.fetchall()
+    
+    cur.close()
+    conn.close()
+    
+    return {
+        "total": total_count,
+        "page": page,
+        "limit": limit,
+        "data": [dict(r) for r in rows]
+    }
 
 
 @router.get("/social/tickers")
@@ -86,17 +86,15 @@ def get_social_tickers():
     """Get all unique tickers currently present in social chatter."""
     conn = get_db_connection_dict()
     cur = conn.cursor()
-    try:
-        cur.execute("""
-            SELECT DISTINCT ticker, asset_name 
-            FROM yggdrasil.mimir_social_chatter 
-            ORDER BY ticker
-        """)
-        rows = cur.fetchall()
-        return {"tickers": [dict(r) for r in rows]}
-    finally:
-        cur.close()
-        conn.close()
+    cur.execute("""
+        SELECT DISTINCT ticker, asset_name 
+        FROM yggdrasil.mimir_social_chatter 
+        ORDER BY ticker
+    """)
+    rows = cur.fetchall()
+    cur.close()
+    conn.close()
+    return {"tickers": [dict(r) for r in rows]}
 
 
 @router.get("/summary")
@@ -113,118 +111,131 @@ def get_sentiment_summary(
         if now - ts < CACHE_TTL_SECONDS:
             return cached_data
 
-    conn = get_db_connection_dict()
-    cur = conn.cursor()
-    try:
-        # 1. Main summary stats query
-        where_clauses = ["a.published_ts > NOW() - INTERVAL '%s days'"]
-        params = [days]
+    # 1. Main summary stats query
+    where_clauses = ["a.published_ts > NOW() - (%s * INTERVAL '1 day')"]
+    params = [days, days]
+    
+    if country:
+        where_clauses.append("si.country = %s")
+        params.append(country)
+    elif region:
+        where_clauses.append("si.region = %s")
+        params.append(region)
         
-        if country:
-            where_clauses.append("si.country = %s")
-            params.append(country)
-        elif region:
-            where_clauses.append("si.region = %s")
-            params.append(region)
-            
-        where_str = " AND ".join(where_clauses)
-        join_type = "JOIN" if (region or country) else "LEFT JOIN"
+    where_str = " AND ".join(where_clauses)
+    join_type = "JOIN" if (region or country) else "LEFT JOIN"
+    
+    query1 = f"""
+        SELECT 
+            COUNT(DISTINCT a.id) AS total_articles,
+            AVG(si.sentiment_score) AS avg_sentiment,
+            COUNT(si.article_id) FILTER (WHERE si.direction = 'bullish') AS bullish_count,
+            COUNT(si.article_id) FILTER (WHERE si.direction = 'bearish') AS bearish_count,
+            COUNT(si.article_id) FILTER (WHERE si.direction = 'neutral') AS neutral_count
+        FROM {settings.mimir_schema}.mimir_raw_articles a
+        {join_type} {settings.mimir_schema}.mimir_sentiment_impacts si
+          ON a.id = si.article_id
+         AND si.created_at > NOW() - (%s * INTERVAL '1 day') - INTERVAL '1 day'
+        WHERE {where_str}
+    """
+    
+    # 2. Top mover query (Optimized to pre-filter by active tickers)
+    filter_clause = ""
+    mover_params = [days, days, days, days, days]
+    
+    if country:
+        filter_clause = "AND si.country = %s"
+        mover_params = [days, days, country, days, days, days, country]
+    elif region:
+        filter_clause = "AND si.region = %s"
+        mover_params = [days, days, region, days, days, days, region]
         
-        query1 = f"""
+    query2 = f"""
+        WITH sentiment_24h AS (
             SELECT 
-                COUNT(DISTINCT a.id) AS total_articles,
-                AVG(si.sentiment_score) AS avg_sentiment,
-                COUNT(si.article_id) FILTER (WHERE si.direction = 'bullish') AS bullish_count,
-                COUNT(si.article_id) FILTER (WHERE si.direction = 'bearish') AS bearish_count,
-                COUNT(si.article_id) FILTER (WHERE si.direction = 'neutral') AS neutral_count
+                si.asset_name,
+                si.ticker,
+                AVG(si.sentiment_score) AS current_sentiment,
+                COUNT(DISTINCT a.id) AS article_count
             FROM {settings.mimir_schema}.mimir_raw_articles a
-            {join_type} {settings.mimir_schema}.mimir_sentiment_impacts si ON a.id = si.article_id
-            WHERE {where_str}
-        """
-        
-        cur.execute(query1, tuple(params))
-        result = cur.fetchone()
-        
-        # 2. Top mover query (Single-pass scan over 2*days window to avoid double full table scan)
-        filter_clause = ""
-        mover_params = [days, days, days]
-        
-        if country:
-            filter_clause = "AND si.country = %s"
-            mover_params = [days, days, days, country]
-        elif region:
-            filter_clause = "AND si.region = %s"
-            mover_params = [days, days, days, region]
-            
-        query2 = f"""
-            WITH recent_impacts AS (
-                SELECT 
-                    si.asset_name,
-                    si.ticker,
-                    si.sentiment_score,
-                    a.id AS article_id,
-                    (a.published_ts > NOW() - INTERVAL '%s days') AS is_current
-                FROM {settings.mimir_schema}.mimir_raw_articles a
-                JOIN {settings.mimir_schema}.mimir_sentiment_impacts si ON a.id = si.article_id
-                WHERE a.published_ts > NOW() - INTERVAL '%s days' * 2
-                  AND si.ticker IS NOT NULL
-                  AND si.ticker != ''
-                  {filter_clause}
-            ),
-            agg AS (
-                SELECT 
-                    asset_name,
-                    ticker,
-                    AVG(sentiment_score) FILTER (WHERE is_current) AS current_sentiment,
-                    COUNT(DISTINCT article_id) FILTER (WHERE is_current) AS article_count,
-                    AVG(sentiment_score) FILTER (WHERE NOT is_current) AS prev_sentiment
-                FROM recent_impacts
-                GROUP BY asset_name, ticker
-                HAVING COUNT(DISTINCT article_id) FILTER (WHERE is_current) >= 1
-            )
+            JOIN {settings.mimir_schema}.mimir_sentiment_impacts si ON a.id = si.article_id
+            WHERE a.published_ts > NOW() - (%s * INTERVAL '1 day')
+              AND si.created_at > NOW() - (%s * INTERVAL '1 day') - INTERVAL '1 day'
+              {filter_clause}
+            GROUP BY si.asset_name, si.ticker
+        ),
+        active_tickers AS (
+            SELECT DISTINCT ticker FROM sentiment_24h WHERE ticker IS NOT NULL
+        ),
+        price_changes AS (
             SELECT 
-                agg.asset_name,
-                agg.ticker,
-                agg.current_sentiment AS avg_sentiment,
-                agg.article_count,
-                CASE 
-                    WHEN agg.prev_sentiment IS NULL THEN agg.current_sentiment * 100
-                    WHEN abs(agg.prev_sentiment) > 0.0001 THEN ((agg.current_sentiment - agg.prev_sentiment) / abs(agg.prev_sentiment)) * 100
-                    ELSE (agg.current_sentiment - agg.prev_sentiment) * 100
-                END AS sentiment_change_percent,
-                COALESCE(pc.change_percent, 0.0) AS price_change_percent
-            FROM agg
-            JOIN {settings.mimir_schema}.mimir_latest_prices pc ON agg.ticker = pc.ticker
-            WHERE pc.change_percent IS NOT NULL
-            ORDER BY agg.article_count DESC, ABS(COALESCE(pc.change_percent, 0.0)) DESC
-            LIMIT 1
-        """
-        
-        cur.execute(query2, tuple(mover_params[:2] + mover_params[3:]))
-        top_mover = cur.fetchone()
-        
-        top_mover_sentiment_change = 0.0
-        if top_mover:
-            top_mover_sentiment_change = float(top_mover.get("sentiment_change_percent") or 0.0)
-            
-        response_data = {
-            "total_articles": result.get("total_articles", 0) if result else 0,
-            "avg_sentiment": float(result.get("avg_sentiment") or 0.0) if result else 0.0,
-            "bullish_count": result.get("bullish_count", 0) if result else 0,
-            "bearish_count": result.get("bearish_count", 0) if result else 0,
-            "neutral_count": result.get("neutral_count", 0) if result else 0,
-            "top_mover_name": top_mover.get("asset_name") if top_mover else None,
-            "top_mover_ticker": top_mover.get("ticker") if top_mover else None,
-            "top_mover_sentiment": float(top_mover.get("avg_sentiment")) if top_mover and top_mover.get("avg_sentiment") is not None else 0.0,
-            "top_mover_sentiment_change": round(top_mover_sentiment_change, 2)
-        }
-        
-        # Store in memory cache
-        _summary_cache[cache_key] = (now, response_data)
-        return response_data
-    finally:
-        cur.close()
-        conn.close()
+                ticker,
+                change_percent AS price_change_percent
+            FROM {settings.mimir_schema}.mimir_latest_prices
+            WHERE ticker IN (SELECT ticker FROM active_tickers)
+        ),
+        sentiment_prev AS (
+            SELECT 
+                si.asset_name,
+                AVG(si.sentiment_score) AS prev_sentiment
+            FROM {settings.mimir_schema}.mimir_raw_articles a
+            JOIN {settings.mimir_schema}.mimir_sentiment_impacts si ON a.id = si.article_id
+            WHERE a.published_ts > NOW() - (%s * INTERVAL '2 days')
+              AND a.published_ts <= NOW() - (%s * INTERVAL '1 day')
+              AND si.created_at > NOW() - (%s * INTERVAL '2 days') - INTERVAL '1 day'
+              {filter_clause}
+            GROUP BY si.asset_name
+        )
+        SELECT 
+            s24.asset_name,
+            s24.ticker,
+            s24.current_sentiment AS avg_sentiment,
+            s24.article_count,
+            CASE 
+                WHEN sp.prev_sentiment IS NULL THEN s24.current_sentiment * 100
+                WHEN abs(sp.prev_sentiment) > 0.0001 THEN ((s24.current_sentiment - sp.prev_sentiment) / abs(sp.prev_sentiment)) * 100
+                ELSE (s24.current_sentiment - sp.prev_sentiment) * 100
+            END AS sentiment_change_percent,
+            COALESCE(pc.price_change_percent, 0.0) AS price_change_percent
+        FROM sentiment_24h s24
+        LEFT JOIN sentiment_prev sp ON s24.asset_name = sp.asset_name
+        LEFT JOIN price_changes pc ON s24.ticker = pc.ticker
+        WHERE s24.article_count >= 1
+          AND s24.ticker IS NOT NULL
+          AND pc.price_change_percent IS NOT NULL
+        ORDER BY s24.article_count DESC, ABS(COALESCE(pc.price_change_percent, 0.0)) DESC
+        LIMIT 1
+    """
+    
+    with get_db_connection_dict() as conn:
+        with conn.cursor() as cur:
+            cur.execute(query1, tuple(params))
+            result = cur.fetchone()
+            cur.execute(query2, tuple(mover_params))
+            top_mover = cur.fetchone()
+    
+    top_mover_sentiment_change = 0.0
+    if top_mover:
+        print(f"[SUMMARY] Top Mover Found ({'region='+region if region else ('country='+country if country else 'global')}): {top_mover.get('asset_name')} | Ticker: {top_mover.get('ticker')} | Avg Sentiment: {top_mover.get('avg_sentiment')} | Price Change: {top_mover.get('price_change_percent')}%")
+        top_mover_sentiment_change = float(top_mover.get("sentiment_change_percent") or 0.0)
+    else:
+        print(f"[SUMMARY] No Top Mover Found for {'region='+region if region else ('country='+country if country else 'global')}")
+    
+    response_data = {
+        "total_articles": result.get("total_articles", 0) if result else 0,
+        "avg_sentiment": float(result.get("avg_sentiment") or 0.0) if result else 0.0,
+        "bullish_count": result.get("bullish_count", 0) if result else 0,
+        "bearish_count": result.get("bearish_count", 0) if result else 0,
+        "neutral_count": result.get("neutral_count", 0) if result else 0,
+        "top_mover_name": top_mover.get("asset_name") if top_mover else None,
+        "top_mover_ticker": top_mover.get("ticker") if top_mover else None,
+        "top_mover_sentiment": float(top_mover.get("avg_sentiment")) if top_mover and top_mover.get("avg_sentiment") is not None else 0.0,
+        "top_mover_sentiment_change": round(top_mover_sentiment_change, 2)
+    }
+    
+    # Store in memory cache
+    _summary_cache[cache_key] = (now, response_data)
+    return response_data
 
 
 @router.get("/morning-report")
@@ -232,44 +243,44 @@ def get_morning_report(limit: int = Query(10, ge=1, le=50)):
     """Get morning report: key headlines with sentiment for the last 24 hours."""
     conn = get_db_connection_dict()
     cur = conn.cursor()
-    try:
-        cur.execute(f"""
-            SELECT 
-                a.title,
-                a.link,
-                a.published_ts,
-                si.asset_name,
-                si.sentiment_score,
-                si.direction,
-                si.magnitude,
-                si.reasoning
-            FROM {settings.mimir_schema}.mimir_raw_articles a
-            JOIN {settings.mimir_schema}.mimir_sentiment_impacts si ON a.id = si.article_id
-            WHERE a.published_ts > NOW() - INTERVAL '24 hours'
-              AND si.magnitude IN ('HIGH', 'MEDIUM')
-            ORDER BY si.magnitude DESC, ABS(si.sentiment_score) DESC, a.published_ts DESC
-            LIMIT %s
-        """, (limit,))
-        
-        results = cur.fetchall()
-        return {
-            "items": [
-                {
-                    "title": r.get("title"),
-                    "link": r.get("link"),
-                    "timestamp": r.get("published_ts"),
-                    "asset": r.get("asset_name"),
-                    "sentiment": float(r.get("sentiment_score", 0)),
-                    "direction": r.get("direction"),
-                    "magnitude": r.get("magnitude"),
-                    "reasoning": r.get("reasoning")
-                }
-                for r in results
-            ]
-        }
-    finally:
-        cur.close()
-        conn.close()
+    
+    cur.execute(f"""
+        SELECT 
+            a.title,
+            a.link,
+            a.published_ts,
+            si.asset_name,
+            si.sentiment_score,
+            si.direction,
+            si.magnitude,
+            si.reasoning
+        FROM {settings.mimir_schema}.mimir_raw_articles a
+        JOIN {settings.mimir_schema}.mimir_sentiment_impacts si ON a.id = si.article_id
+        WHERE a.published_ts > NOW() - INTERVAL '24 hours'
+          AND si.magnitude IN ('HIGH', 'MEDIUM')
+        ORDER BY si.magnitude DESC, ABS(si.sentiment_score) DESC, a.published_ts DESC
+        LIMIT %s
+    """, (limit,))
+    
+    results = cur.fetchall()
+    cur.close()
+    conn.close()
+    
+    return {
+        "items": [
+            {
+                "title": r.get("title"),
+                "link": r.get("link"),
+                "timestamp": r.get("published_ts"),
+                "asset": r.get("asset_name"),
+                "sentiment": float(r.get("sentiment_score", 0)),
+                "direction": r.get("direction"),
+                "magnitude": r.get("magnitude"),
+                "reasoning": r.get("reasoning")
+            }
+            for r in results
+        ]
+    }
 
 
 @router.get("/asset/{asset_name}")
@@ -280,78 +291,76 @@ def get_asset_sentiment(
     """Get sentiment history for a specific asset."""
     conn = get_db_connection_dict()
     cur = conn.cursor()
-    try:
-        cur.execute(f"""
-            SELECT 
-                DATE_TRUNC('hour', created_at) AS hour,
-                AVG(sentiment_score) AS avg_sentiment,
-                COUNT(*) AS article_count,
-                COUNT(*) FILTER (WHERE direction = 'bullish') AS bullish_count,
-                COUNT(*) FILTER (WHERE direction = 'bearish') AS bearish_count
-            FROM {settings.mimir_schema}.mimir_sentiment_impacts
-            WHERE asset_name ILIKE %s
-              AND created_at > NOW() - INTERVAL '%s days'
-            GROUP BY DATE_TRUNC('hour', created_at)
-            ORDER BY hour ASC
-        """, (asset_name, days))
-        
-        results = cur.fetchall()
-        return {
-            "asset_name": asset_name,
-            "data": [
-                {
-                    "hour": r.get("hour"),
-                    "sentiment": float(r.get("avg_sentiment", 0)) if r.get("avg_sentiment") else 0,
-                    "article_count": r.get("article_count", 0),
-                    "bullish": r.get("bullish_count", 0),
-                    "bearish": r.get("bearish_count", 0)
-                }
-                for r in results
-            ]
-        }
-    finally:
-        cur.close()
-        conn.close()
+    
+    cur.execute(f"""
+        SELECT 
+            DATE_TRUNC('hour', created_at) AS hour,
+            AVG(sentiment_score) AS avg_sentiment,
+            COUNT(*) AS article_count,
+            COUNT(*) FILTER (WHERE direction = 'bullish') AS bullish_count,
+            COUNT(*) FILTER (WHERE direction = 'bearish') AS bearish_count
+        FROM {settings.mimir_schema}.mimir_sentiment_impacts
+        WHERE asset_name ILIKE %s
+          AND created_at > NOW() - INTERVAL '%s days'
+        GROUP BY DATE_TRUNC('hour', created_at)
+        ORDER BY hour ASC
+    """, (asset_name, days))
+    
+    results = cur.fetchall()
+    cur.close()
+    conn.close()
+    
+    return {
+        "asset_name": asset_name,
+        "data": [
+            {
+                "hour": r.get("hour"),
+                "sentiment": float(r.get("avg_sentiment", 0)) if r.get("avg_sentiment") else 0,
+                "article_count": r.get("article_count", 0),
+                "bullish": r.get("bullish_count", 0),
+                "bearish": r.get("bearish_count", 0)
+            }
+            for r in results
+        ]
+    }
 
 
 @router.get("/assets")
-def get_available_assets():
-    """Get top distinct assets (name + ticker) from sentiment impacts table (cached for 10 min)."""
+def get_available_assets(days: int = Query(30, ge=1, le=365)):
+    """Get distinct assets (name + ticker) from recent sentiment impacts."""
     now = time.time()
-    if _assets_cache["data"] is not None and (now - _assets_cache["ts"] < ASSETS_CACHE_TTL_SECONDS):
-        return _assets_cache["data"]
+    cached = _assets_cache.get(days)
+    if cached and (now - cached[0] < CACHE_TTL_SECONDS):
+        return cached[1]
 
-    conn = get_db_connection_dict()
-    cur = conn.cursor()
-    try:
-        cur.execute(f"""
-            SELECT 
-                MAX(asset_name) AS asset_name,
-                ticker,
-                COUNT(*) AS mention_count
-            FROM {settings.mimir_schema}.mimir_sentiment_impacts
-            WHERE ticker IS NOT NULL AND ticker != ''
-            GROUP BY ticker
-            ORDER BY mention_count DESC, asset_name ASC
-            LIMIT 600
-        """)
-        results = cur.fetchall()
-        payload = {
-            "assets": [
-                {
-                    "name": r.get("asset_name"),
-                    "ticker": r.get("ticker"),
-                    "mentions": r.get("mention_count", 0)
-                }
-                for r in results
-            ]
-        }
-        _assets_cache["ts"] = now
-        _assets_cache["data"] = payload
-        return payload
-    finally:
-        cur.close()
-        conn.close()
+    with get_db_connection_dict() as conn:
+        with conn.cursor() as cur:
+            cur.execute(f"""
+                SELECT
+                    asset_name,
+                    ticker,
+                    COUNT(*) AS mention_count
+                FROM {settings.mimir_schema}.mimir_sentiment_impacts
+                WHERE ticker IS NOT NULL
+                  AND ticker != ''
+                  AND created_at > NOW() - (%s * INTERVAL '1 day')
+                GROUP BY asset_name, ticker
+                ORDER BY mention_count DESC, asset_name ASC
+            """, (days,))
+            results = cur.fetchall()
+
+    payload = {
+        "assets": [
+            {
+                "name": r.get("asset_name"),
+                "ticker": r.get("ticker"),
+                "mentions": r.get("mention_count", 0)
+            }
+            for r in results
+        ]
+    }
+    _assets_cache[days] = (now, payload)
+    return payload
 
 
 @router.get("/ticker-sentiments")
@@ -624,64 +633,65 @@ def get_market_summary():
 @router.post("/market-summary/generate")
 def generate_market_summary():
     """Generate a new market summary using DeepSeek by summarizing articles from the last 24 hours."""
-    import json as json_lib
+    import requests
     import urllib3
     urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
     
-    # 1. Fetch articles and release DB connection immediately before calling external LLM
     conn = get_db_connection_dict()
     cur = conn.cursor()
-    try:
-        results = []
-        days = 1
-        while len(results) < 10 and days <= 7:
-            cur.execute(f"""
-                SELECT 
-                    a.id,
-                    a.title,
-                    a.summary,
-                    a.source_name,
-                    a.published_ts,
-                    ARRAY_AGG(DISTINCT si.asset_name) FILTER (WHERE si.asset_name IS NOT NULL) AS assets
-                FROM {settings.mimir_schema}.mimir_raw_articles a
-                LEFT JOIN {settings.mimir_schema}.mimir_sentiment_impacts si ON a.id = si.article_id
-                WHERE a.published_ts > NOW() - INTERVAL '%s days'
-                GROUP BY a.id, a.title, a.summary, a.source_name, a.published_ts
-                ORDER BY MAX(CASE WHEN si.magnitude = 'HIGH' THEN 3 WHEN si.magnitude = 'MEDIUM' THEN 2 ELSE 1 END) DESC, MAX(si.confidence) DESC, a.published_ts DESC
-                LIMIT 35
-            """, (days,))
-            results = cur.fetchall()
-            days += 1
-            
-        if not results:
-            raise HTTPException(status_code=404, detail="No articles found in the last 7 days to generate summary.")
-            
-        all_sources = [r["source_name"] for r in results if r.get("source_name")]
-        unique_sources = []
-        for s in all_sources:
-            dom = clean_domain(s)
-            if dom and dom not in unique_sources:
-                unique_sources.append(dom)
-                
+    
+    # 1. Fetch articles from last 24 hours. Fallback up to 7 days if less than 10 articles.
+    results = []
+    days = 1
+    while len(results) < 10 and days <= 7:
         cur.execute(f"""
-            SELECT COUNT(DISTINCT source_name) AS total_sources
-            FROM {settings.mimir_schema}.mimir_raw_articles
-            WHERE published_ts > NOW() - INTERVAL '%s days'
-        """, (days - 1,))
-        sources_row = cur.fetchone()
-        total_sources_count = sources_row["total_sources"] if sources_row else len(unique_sources)
-    finally:
+            SELECT 
+                a.id,
+                a.title,
+                a.summary,
+                a.source_name,
+                a.published_ts,
+                ARRAY_AGG(DISTINCT si.asset_name) FILTER (WHERE si.asset_name IS NOT NULL) AS assets
+            FROM {settings.mimir_schema}.mimir_raw_articles a
+            LEFT JOIN {settings.mimir_schema}.mimir_sentiment_impacts si ON a.id = si.article_id
+            WHERE a.published_ts > NOW() - INTERVAL '%s days'
+            GROUP BY a.id, a.title, a.summary, a.source_name, a.published_ts
+            ORDER BY MAX(CASE WHEN si.magnitude = 'HIGH' THEN 3 WHEN si.magnitude = 'MEDIUM' THEN 2 ELSE 1 END) DESC, MAX(si.confidence) DESC, a.published_ts DESC
+            LIMIT 80
+        """, (days,))
+        results = cur.fetchall()
+        days += 1
+        
+    if not results:
         cur.close()
         conn.close()
+        raise HTTPException(status_code=404, detail="No articles found in the last 7 days to generate summary.")
+        
+    all_sources = [r["source_name"] for r in results if r.get("source_name")]
+    unique_sources = []
+    for s in all_sources:
+        dom = clean_domain(s)
+        if dom and dom not in unique_sources:
+            unique_sources.append(dom)
             
-    # 2. Build concise prompt (35 top high-impact articles, 220-char summaries)
+    # Count all distinct sources in the database over the queried timeframe
+    cur.execute(f"""
+        SELECT COUNT(DISTINCT source_name) AS total_sources
+        FROM {settings.mimir_schema}.mimir_raw_articles
+        WHERE published_ts > NOW() - INTERVAL '%s days'
+    """, (days - 1,))
+    sources_row = cur.fetchone()
+    total_sources_count = sources_row["total_sources"] if sources_row else len(unique_sources)
+            
+    # 2. Build prompt
     articles_text = ""
     for idx, art in enumerate(results):
-        assets_str = ", ".join(art['assets'][:5]) if art.get('assets') else "None"
-        summary_text = (art['summary'] or "No summary available.")[:220]
+        assets_str = ", ".join(art['assets']) if art.get('assets') else "None"
+        summary_text = (art['summary'] or "No summary available.")[:300]
         articles_text += f"Article #{idx+1}:\n"
         articles_text += f"Title: {art['title']}\n"
-        articles_text += f"Source: {art['source_name']} | Assets: {assets_str}\n"
+        articles_text += f"Source: {art['source_name']}\n"
+        articles_text += f"Assets Affected: {assets_str}\n"
         articles_text += f"Summary: {summary_text}\n\n"
         
     prompt = f"""You are MIMIR's lead macro analyst.
@@ -693,7 +703,7 @@ Generate a "Market Summary" comprising exactly 6 main items/stories that constit
 
 For each of the 6 items, provide:
 1. "title": A concise, punchy title/headline summarizing the event (under 15 words). Include movement percentages or figures if mentioned in the articles (e.g. 'Crude Oil Slides -3.05% on Iran Sanctions Waiver and Hormuz Progress').
-2. "content": A detailed, analytical paragraph (3-5 sentences) explaining the macroeconomic context, specific drivers, key figures/statistics, and market implications of this event based on the provided articles. Do not hallucinate figures.
+2. "content": A detailed, analytical paragraph (4-6 sentences) explaining the macroeconomic context, specific drivers, key figures/statistics, and market implications of this event based on the provided articles. Provide in-depth analysis instead of a brief summary. Do not hallucinate figures.
 
 Output your response as a valid JSON object with the following structure:
 {{
@@ -712,30 +722,19 @@ Ensure the output is valid JSON, containing only the JSON structure. Do not incl
         messages = [
             {
                 "role": "system",
-                "content": "You are a financial news intelligence analyst. Output valid JSON only without markdown fences."
+                "content": "You are a financial news intelligence analyst. You output JSON only."
             },
             {
                 "role": "user",
                 "content": prompt
             }
         ]
-        # Prefer fast non-reasoning deepseek-chat for interactive dashboard summary generation
-        fast_model = "deepseek-chat" if "deepseek" in (settings.deepseek_model or "").lower() else None
-        try:
-            model_content = send_chat_completion(
-                messages=messages,
-                model=fast_model,
-                temperature=0.2,
-                response_format={"type": "json_object"},
-                timeout=45
-            )
-        except Exception:
-            model_content = send_chat_completion(
-                messages=messages,
-                temperature=0.2,
-                response_format={"type": "json_object"},
-                timeout=60
-            )
+        model_content = send_chat_completion(
+            messages=messages,
+            temperature=0.2,
+            response_format={"type": "json_object"},
+            timeout=60
+        )
         
         parsed_summary = parse_json_response(model_content)
         stories = parsed_summary.get("stories", [])
@@ -750,32 +749,26 @@ Ensure the output is valid JSON, containing only the JSON structure. Do not incl
             "stories": stories
         }
         
-        conn2 = get_db_connection_dict()
-        cur2 = conn2.cursor()
-        try:
-            cur2.execute(f"""
-                INSERT INTO {settings.mimir_schema}.mimir_market_summary (summary_data)
-                VALUES (%s)
-                RETURNING created_at
-            """, (json_lib.dumps(summary_payload),))
-            conn2.commit()
-            row = cur2.fetchone()
-            created_at = row["created_at"]
-            summary_payload["created_at"] = created_at.isoformat()
-        except Exception:
-            conn2.rollback()
-            raise
-        finally:
-            cur2.close()
-            conn2.close()
+        import json as json_lib
+        cur.execute(f"""
+            INSERT INTO {settings.mimir_schema}.mimir_market_summary (summary_data)
+            VALUES (%s)
+            RETURNING created_at
+        """, (json_lib.dumps(summary_payload),))
+        conn.commit()
+        
+        row = cur.fetchone()
+        created_at = row["created_at"]
+        summary_payload["created_at"] = created_at.isoformat()
         
         return {"status": "success", "summary": summary_payload}
         
-    except HTTPException:
-        raise
     except Exception as e:
-        logger.error("Market summary generation failed: %s", e)
+        conn.rollback()
         raise HTTPException(status_code=500, detail=f"Generation failed: {str(e)}")
+    finally:
+        cur.close()
+        conn.close()
 
 
 @router.get("/upcoming-events")

@@ -25,7 +25,7 @@ CORE_TABLES = [
 ]
 
 
-def _get_raw_connection(autocommit=True, options="-c zero_damaged_pages=on"):
+def _get_raw_connection(autocommit=True, options=""):
     """Creates a raw standalone connection to pantheon_db."""
     conn = psycopg2.connect(
         host=settings.db_host,
@@ -41,10 +41,10 @@ def _get_raw_connection(autocommit=True, options="-c zero_damaged_pages=on"):
     return conn
 
 
-def sync_database_buffers() -> bool:
-    """Executes a CHECKPOINT to flush all dirty shared memory buffers to disk."""
+def sync_database_buffers(timeout_seconds: int = 3) -> bool:
+    """Executes a CHECKPOINT to flush all dirty shared memory buffers to disk with strict timeout."""
     try:
-        conn = _get_raw_connection(autocommit=True)
+        conn = _get_raw_connection(autocommit=True, options=f"-c statement_timeout={timeout_seconds * 1000}")
         cur = conn.cursor()
         cur.execute("CHECKPOINT;")
         cur.close()
@@ -52,18 +52,17 @@ def sync_database_buffers() -> bool:
         logger.info("[DB_INTEGRITY] Database buffers flushed to disk (CHECKPOINT successful).")
         return True
     except Exception as e:
-        logger.warning(f"[DB_INTEGRITY] Failed to run CHECKPOINT: {e}")
+        logger.warning(f"[DB_INTEGRITY] Failed to run CHECKPOINT (skipped safely): {e}")
         return False
 
 
 def repair_table(table_name: str, schema: str = "yggdrasil") -> bool:
     """
-    Performs full table & index repair using zero_damaged_pages + VACUUM FULL + REINDEX.
-    Purges corrupted disk blocks while preserving all undamaged rows.
+    Performs full table & index repair using VACUUM FULL + REINDEX.
     """
     logger.warning(f"[DB_INTEGRITY] Initiating automatic repair for table {schema}.{table_name}...")
     try:
-        conn = _get_raw_connection(autocommit=True, options="-c zero_damaged_pages=on")
+        conn = _get_raw_connection(autocommit=True, options="")
         cur = conn.cursor()
         
         # 1. Run VACUUM FULL to rewrite clean physical file on disk
@@ -91,8 +90,8 @@ def verify_table(table_name: str, schema: str = "yggdrasil", auto_repair: bool =
     """
     conn = None
     try:
-        # Connect with standard settings to test table header/page readability without a full sequential scan
-        conn = _get_raw_connection(autocommit=True, options="")
+        # Connect with bounded lock & statement timeouts so startup checks never wedge behind active writers
+        conn = _get_raw_connection(autocommit=True, options="-c lock_timeout=5000 -c statement_timeout=15000")
         cur = conn.cursor()
         cur.execute(f'SELECT 1 FROM "{schema}"."{table_name}" LIMIT 1;')
         cur.fetchone()

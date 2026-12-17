@@ -8,6 +8,7 @@ No extra LLM call — regex is free and fast.
 """
 import re
 import logging
+from datetime import datetime, timezone
 from typing import List, Dict, Tuple, Optional
 
 logger = logging.getLogger(__name__)
@@ -202,6 +203,7 @@ class ThematicDetector:
         direct_impacts: List[Dict],
         title: str,
         summary: str,
+        published_ts: Optional[datetime] = None,
     ) -> List[Tuple]:
         """
         Compute thematic spillover impact tuples.
@@ -210,8 +212,9 @@ class ThematicDetector:
         - If direction_override is set → use it regardless of article tone
         - Otherwise → follow the article's average direct sentiment
 
-        Returns same tuple format as SpilloverEngine.run().
+        Returns same 17-tuple format as SpilloverEngine.run().
         """
+        activation_ts = published_ts or datetime.now(timezone.utc)
         themes = self.detect_themes(title, summary)
         if not themes:
             return []
@@ -281,6 +284,7 @@ class ThematicDetector:
                     True,  # is_spillover
                     article_id,  # spillover_source_article_id
                     f"theme:{theme['theme']}",  # spillover_source_asset
+                    activation_ts,  # activation_date
                 ))
 
         if spillovers:

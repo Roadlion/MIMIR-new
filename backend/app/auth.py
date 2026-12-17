@@ -10,6 +10,7 @@ import hashlib
 import base64
 import json
 import time
+import psycopg2
 from typing import Optional, Dict, Any
 from fastapi import Request, HTTPException, Depends
 from .config import get_settings
@@ -132,15 +133,19 @@ def get_current_user(request: Request) -> Dict[str, Any]:
             conn.close()
     except HTTPException:
         raise
-    except Exception:
-        # Standalone / Offline DB fallback: trust the cryptographically signed HMAC token
+    except psycopg2.OperationalError:
+        # Standalone / Offline DB fallback only when DB is unreachable in standalone/offline/dev mode
+        if settings.mode.lower() not in ("standalone", "offline", "dev"):
+            raise HTTPException(status_code=503, detail="Authentication database unavailable")
         return {
             "id": payload["user_id"],
             "username": payload.get("username", "admin"),
-            "role": payload.get("role", "admin"),
-            "daily_token_quota": payload.get("daily_token_quota", 9999),
+            "role": payload.get("role", "user"),
+            "daily_token_quota": payload.get("daily_token_quota", 100),
             "created_at": None,
         }
+    except Exception:
+        raise HTTPException(status_code=503, detail="Authentication verification failed")
 
 def get_optional_current_user(request: Request) -> Optional[Dict[str, Any]]:
     """FastAPI Dependency: Returns current user if authenticated, else None."""

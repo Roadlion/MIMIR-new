@@ -223,7 +223,7 @@ def get_sector_rotation_matrix(conn=None) -> Dict[str, Any]:
         spy_s = piv_close['SPY'].dropna()
         spy_last = float(spy_s.iloc[-1])
         spy_5d_ret = float(((spy_s.iloc[-1] / spy_s.iloc[-5]) - 1) * 100) if len(spy_s) >= 5 else 0.0
-        spy_20d_ret = float(((spy_s.iloc[-1] / spy_s.iloc[0]) - 1) * 100) if len(spy_s) >= 20 else 0.0
+        spy_20d_ret = float(((spy_s.iloc[-1] / spy_s.iloc[-20]) - 1) * 100) if len(spy_s) >= 20 else 0.0
 
         # 2. Fetch DeepSeek 7-day sentiment by asset_sub_category
         sql_sent = f"""
@@ -236,6 +236,7 @@ def get_sector_rotation_matrix(conn=None) -> Dict[str, Any]:
               AND si.asset_sub_category IS NOT NULL
             GROUP BY si.asset_sub_category
         """
+        cur.execute(sql_sent)
         sent_rows = cur.fetchall()
         sent_map = {}
         for r in sent_rows:
@@ -256,12 +257,12 @@ def get_sector_rotation_matrix(conn=None) -> Dict[str, Any]:
 
             last_close = float(s_close.iloc[-1])
             ret_5d = float(((s_close.iloc[-1] / s_close.iloc[-5]) - 1) * 100)
-            ret_20d = float(((s_close.iloc[-1] / s_close.iloc[0]) - 1) * 100) if len(s_close) >= 20 else ret_5d
+            ret_20d = float(((s_close.iloc[-1] / s_close.iloc[-20]) - 1) * 100) if len(s_close) >= 20 else ret_5d
 
             # Relative Strength (RS) vs SPY: Ratio = Sector / SPY
-            ratio_s = s_close / spy_s.reindex(s_close.index)
+            ratio_s = (s_close / spy_s.reindex(s_close.index)).dropna()
             rs_5d = float(((ratio_s.iloc[-1] / ratio_s.iloc[-5]) - 1) * 100) if len(ratio_s) >= 5 else 0.0
-            rs_20d = float(((ratio_s.iloc[-1] / ratio_s.iloc[0]) - 1) * 100) if len(ratio_s) >= 20 else rs_5d
+            rs_20d = float(((ratio_s.iloc[-1] / ratio_s.iloc[-20]) - 1) * 100) if len(ratio_s) >= 20 else rs_5d
 
             # Technical trend
             sma_20 = float(s_close.rolling(20, min_periods=5).mean().iloc[-1])

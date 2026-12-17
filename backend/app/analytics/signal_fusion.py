@@ -370,7 +370,7 @@ def get_ticker_live_feedback(ticker: str, conn=None) -> Optional[float]:
         cur.execute(f"""
             SELECT evaluation_status 
             FROM {settings.mimir_schema}.mimir_trade_signals
-            WHERE ticker = %s AND evaluation_status IS NOT NULL
+            WHERE ticker = %s AND evaluation_status IN ('SUCCESSFUL', 'FAILED')
             ORDER BY created_at DESC
             LIMIT 5
         """, (ticker,))

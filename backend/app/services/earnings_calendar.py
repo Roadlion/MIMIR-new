@@ -71,12 +71,25 @@ def _ensure_table(conn):
 # Data fetching
 # ─────────────────────────────────────────────────────────────────────────────
 
+def _is_equity_for_earnings(ticker: str) -> bool:
+    """Reject crypto (-USD), futures (=F), forex (=X), and index (^) symbols that never have earnings."""
+    t = (ticker or "").strip().upper()
+    if not t or t.startswith("^") or "=" in t or "-" in t:
+        return False
+    return True
+
+
 def _fetch_earnings_date_yf(ticker: str) -> Optional[Dict]:
     """
     Pulls the next earnings date for a ticker from yfinance.
     Returns None if unavailable or if ticker is not an equity.
     """
+    if not _is_equity_for_earnings(ticker):
+        return None
+    yf_logger = logging.getLogger("yfinance")
+    prev_level = yf_logger.level
     try:
+        yf_logger.setLevel(logging.CRITICAL)
         info = yf.Ticker(ticker).calendar
         if info is None or (hasattr(info, "empty") and info.empty):
             return None
@@ -143,6 +156,8 @@ def _fetch_earnings_date_yf(ticker: str) -> Optional[Dict]:
     except Exception as e:
         logger.debug(f"[EARNINGS_CAL] yfinance fetch failed for {ticker}: {e}")
         return None
+    finally:
+        yf_logger.setLevel(prev_level)
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -164,11 +179,21 @@ def refresh_earnings_calendar(tickers: List[str], conn=None) -> int:
     cur = conn.cursor()
     upserted = 0
 
-    # Filter out ISIN-format and structured product tickers before hitting yfinance
-    valid_tickers = filter_yfinance_tickers(tickers)
+    # Filter out ISIN-format, structured product, and non-equity tickers before hitting yfinance
+    valid_tickers = [t for t in filter_yfinance_tickers(tickers) if _is_equity_for_earnings(t)]
     skipped = len(tickers) - len(valid_tickers)
     if skipped > 0:
-        logger.debug(f"[EARNINGS_CAL] Skipped {skipped} non-equity tickers (ISINs/structured products).")
+        logger.debug(f"[EARNINGS_CAL] Skipped {skipped} non-equity tickers (ISINs/crypto/futures/indices).")
+
+    try:
+        cur.execute(
+            f"SELECT DISTINCT ticker FROM {_SCHEMA}.mimir_earnings_calendar "
+            f"WHERE fetched_at >= NOW() - INTERVAL '12 hours'"
+        )
+        recently_fetched = {r[0].upper() for r in cur.fetchall() if r[0]}
+        valid_tickers = [t for t in valid_tickers if t.upper() not in recently_fetched]
+    except Exception:
+        pass
 
     for ticker in valid_tickers:
         try:

@@ -37,15 +37,10 @@ echo   Password: admin (or any password in offline mode)
 echo ===================================================
 echo.
 
-:: --- 4. Start Background Daemons Minimized (if present) ---
+:: --- 4. Start Lightweight Live Ticker Updater Minimized (if present) ---
 if exist "scripts\mt5_price_fetcher.py" (
-    echo [*] Starting MT5 Price Fetcher [minimized]...
+    echo [*] Starting MT5 Live Ticker Updater [minimized]...
     start "MIMIR - MT5 Price Fetcher" /min .venv\Scripts\python.exe scripts\mt5_price_fetcher.py
-)
-
-if exist "backend\app\pipeline\live_price_daemon.py" (
-    echo [*] Starting Live Price Daemon [minimized]...
-    start "MIMIR - Live Price Daemon" /min .venv\Scripts\python.exe backend\app\pipeline\live_price_daemon.py
 )
 
 :: --- 5. Open Browser After Server Initializes ---

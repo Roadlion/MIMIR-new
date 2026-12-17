@@ -48,10 +48,27 @@ async def startup_event():
     t_db_check.start()
     start_background_worker()
     threading.Thread(target=preseed_portfolio_logos, daemon=True).start()
+    if (getattr(settings, "discord_bot_token", "") or "").strip():
+        try:
+            from .services.discord_bot import start_discord_bot
+            start_discord_bot()
+        except ImportError as exc:
+            print(f"[DISCORD_BOT] discord.py is not installed ({exc}); skipping Discord bot startup.")
 
 @app.on_event("shutdown")
 async def shutdown_event():
     from .services.process_manager import stop_all_processes
+    from .services.db_integrity import sync_database_buffers
+    if (getattr(settings, "discord_bot_token", "") or "").strip():
+        try:
+            from .services.discord_bot import stop_discord_bot
+            await stop_discord_bot()
+        except ImportError:
+            pass
+    try:
+        sync_database_buffers()
+    except Exception:
+        pass
     stop_all_processes(skip_current=True)
 
 # --- API Routes ---
@@ -164,6 +181,10 @@ async def casino_page(request: Request):
 @app.get("/live-trader", response_class=HTMLResponse)
 async def live_trader_page(request: Request):
     return templates.TemplateResponse(request, "live_trader.html")
+
+@app.get("/throttle", response_class=HTMLResponse)
+async def throttle_page(request: Request):
+    return templates.TemplateResponse(request, "throttle.html")
 
 @app.get("/health")
 async def health():

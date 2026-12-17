@@ -42,15 +42,10 @@ echo  To turn off MIMIR: Press Ctrl+C here or run 'stop.bat'.
 echo ===================================================
 echo.
 
-:: --- 5. Start Background Daemons with BELOW_NORMAL Priority Minimized ---
+:: --- 5. Start Lightweight Live Ticker Updater with BELOW_NORMAL Priority Minimized ---
 if exist "scripts\mt5_price_fetcher.py" (
-    echo [1/2] Starting MT5 Price Fetcher (low priority, minimized)...
+    echo [1/1] Starting MT5 Live Ticker Updater (low priority, minimized)...
     start "MIMIR - MT5 Price Fetcher" /belownormal /min .venv\Scripts\python.exe scripts\mt5_price_fetcher.py
-)
-
-if exist "backend\app\pipeline\live_price_daemon.py" (
-    echo [2/2] Starting Live Price & Profit Ratchet Daemon (low priority, minimized)...
-    start "MIMIR - Live Price Daemon" /belownormal /min .venv\Scripts\python.exe backend\app\pipeline\live_price_daemon.py
 )
 
 :: --- 6. Start Uvicorn Server in Headless Production Mode (NO --reload, below-normal priority) ---

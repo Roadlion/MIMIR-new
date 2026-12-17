@@ -82,6 +82,7 @@ def get_sector_rotation():
     try:
         from ..services.sector_rotation_service import get_sector_rotation_matrix
         matrix = get_sector_rotation_matrix()
+        return matrix
     except Exception as e:
         return {"status": "error", "message": str(e), "data": {"sectors": [], "spy": {}}}
 
@@ -292,12 +293,15 @@ def bulk_dismiss_low_conviction_alerts(payload: BulkDismissPayload):
         now_local = datetime.now(gmt_plus_7)
         
         cur.execute(f"""
-            UPDATE {settings.mimir_schema}.mimir_trade_signals s
+            UPDATE {settings.mimir_schema}.mimir_trade_signals
             SET status = 'REJECTED', acted_at = %s
-            FROM {settings.mimir_schema}.mimir_ticker_parameters p
-            WHERE s.ticker = p.ticker 
-              AND s.status = 'PENDING'
-              AND (p.win_rate IS NULL OR p.win_rate < %s)
+            WHERE id IN (
+                SELECT s.id
+                FROM {settings.mimir_schema}.mimir_trade_signals s
+                LEFT JOIN {settings.mimir_schema}.mimir_ticker_parameters p ON s.ticker = p.ticker
+                WHERE s.status = 'PENDING'
+                  AND (p.win_rate IS NULL OR p.win_rate < %s)
+            )
         """, (now_local, payload.min_win_rate))
         dismissed_count = cur.rowcount
         conn.commit()

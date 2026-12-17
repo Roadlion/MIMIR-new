@@ -25,11 +25,8 @@ from backend.app.integration.mt5_executor import (
     resolve_broker_symbol,
 )
 from backend.app.services.mt5_live_engine import _get_mt5_timeframe_constant
-from bong_strats.strategies.sentiment.news_sentiment_momentum import NewsSentimentMomentumStrategy
+from bong_strats.strategies.flagship.war_rig import WarRigStrategy
 from bong_strats.strategies.mean_reversion.ou_mean_reversion import OUMeanReversionStrategy
-from bong_strats.strategies.mean_reversion.rsi_trend_news import RSITrendNewsStrategy
-from bong_strats.strategies.momentum.volume_exhaustion import VolumeExhaustionReversalStrategy
-from bong_strats.strategies.mean_reversion.climax_m5_snapback import ClimaxM5SnapbackStrategy
 
 
 def classify_trade_strategy(magic: int, comment: str) -> Dict[str, Any]:
@@ -661,15 +658,9 @@ def run_volatility_scenario_stress_test(
     base_df.set_index('datetime', inplace=True)
 
     def _build_strategy(sid: str):
-        if sid in ("ou_mean_reversion", "mean_reversion", "gold_math_scalper"):
-            return OUMeanReversionStrategy(mode="static")
-        if sid in ("rsi_trend_news", "rsi_mean_reversion"):
-            return RSITrendNewsStrategy()
-        if sid == "volume_exhaustion_reversal":
-            return VolumeExhaustionReversalStrategy()
-        if sid == "climax_m5_snapback":
-            return ClimaxM5SnapbackStrategy()
-        return NewsSentimentMomentumStrategy(mode="static")
+        if sid == "war_rig":
+            return WarRigStrategy()
+        return OUMeanReversionStrategy(mode="static")
 
     def _extract_signal_series(raw_res: Any, idx: pd.Index) -> pd.Series:
         if isinstance(raw_res, pd.Series):

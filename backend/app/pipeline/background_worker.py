@@ -67,8 +67,6 @@ SCRAPE_SOCIAL_PATH = os.path.join(PROJECT_ROOT, "scripts", "scrape_social.py")
 SCRAPE_TWITTER_PATH = os.path.join(PROJECT_ROOT, "scripts", "scrape_twitter.py")
 FETCH_FUNDAMENTALS_PATH = os.path.join(PROJECT_ROOT, "scripts", "fetch_fundamentals.py")
 
-PRICE_FETCH_PATH = os.path.join(PROJECT_ROOT, "scripts", "run_price_fetch.py")
-
 _shutdown_event = threading.Event()
 _active_subprocesses = set()
 
@@ -115,21 +113,6 @@ def run_managed_subprocess(cmd, env=None, cwd=None):
     finally:
         if proc:
             _active_subprocesses.discard(proc)
-
-def run_price_fetch_cycle():
-    """Runs the price fetcher as a separate subprocess to avoid GIL contention."""
-    if _shutdown_event.is_set():
-        return
-    print(f"[BG_WORKER] Spawning price fetch subprocess at {datetime.now()}")
-    env = _subprocess_env()
-    try:
-        res = run_managed_subprocess([sys.executable, PRICE_FETCH_PATH], env=env, cwd=PROJECT_ROOT)
-        if res and res.returncode != 0:
-            print(f"[BG_WORKER] Price fetch subprocess failed: {res.stderr}")
-        elif res:
-            print("[BG_WORKER] Price fetch subprocess completed successfully.")
-    except Exception as e:
-        print(f"[BG_WORKER] Error spawning price fetch subprocess: {e}")
 
 def run_fundamentals_cycle():
     """Runs the fundamentals fetcher as a separate subprocess to avoid GIL contention."""
@@ -440,19 +423,6 @@ def run_niche_scan():
     except Exception as e:
         print(f"[BG_WORKER] Error computing Stat-Arb APU pair signals: {e}")
 
-async def start_price_loop():
-    """5-minute async loop for fetching 1-minute prices (throttled to 20m off-market)."""
-    await _interruptible_sleep(30)  # Stagger startup so UI loads first
-    while not _shutdown_event.is_set():
-        try:
-            await asyncio.to_thread(run_price_fetch_cycle)
-            await asyncio.to_thread(trim_process_memory)
-        except Exception as e:
-            print(f"[BG_WORKER] Error in price loop: {e}")
-        sleep_sec = 300 if is_us_market_active() else 1200
-        await _interruptible_sleep(sleep_sec)
-
-
 async def start_scrape_loop():
     """5-minute async loop for scraping fresh articles (no heavy LLM work)."""
     await _interruptible_sleep(45)  # Stagger startup
@@ -520,8 +490,21 @@ async def start_earnings_calendar_loop():
             tickers = set(DEFAULT_TICKERS)
             try:
                 cur.execute(
-                    f"SELECT DISTINCT ticker FROM {settings.mimir_schema}.mimir_dynamic_tickers "
+                    f"SELECT DISTINCT ticker FROM {settings.mimir_schema}.mimir_portfolio "
                     f"WHERE ticker IS NOT NULL"
+                )
+                for row in cur.fetchall():
+                    tickers.add(row[0].strip().upper())
+                cur.execute(
+                    f"SELECT DISTINCT ticker FROM {settings.mimir_schema}.mimir_trade_signals "
+                    f"WHERE ticker IS NOT NULL AND created_at >= NOW() - INTERVAL '14 days'"
+                )
+                for row in cur.fetchall():
+                    tickers.add(row[0].strip().upper())
+                cur.execute(
+                    f"SELECT DISTINCT ticker FROM {settings.mimir_schema}.mimir_sentiment_impacts "
+                    f"WHERE ticker IS NOT NULL AND created_at >= NOW() - INTERVAL '7 days' "
+                    f"LIMIT 150"
                 )
                 for row in cur.fetchall():
                     tickers.add(row[0].strip().upper())
@@ -547,9 +530,11 @@ async def start_performance_and_learning_loop():
     """
     await asyncio.sleep(90)  # Stagger startup
     from ..analytics.performance_evaluator import evaluate_past_signals
+    from ..analytics.chain_validator import validate_and_recalibrate_chains
     from ..sentiment.supply_chain_mapper import mine_cooccurrence_chains
     
     last_mining_time = datetime.now()
+    last_validation_time = datetime.now() - timedelta(days=7)
     
     while True:
         try:
@@ -562,6 +547,12 @@ async def start_performance_and_learning_loop():
                 print("[BG_WORKER] Running nightly supply chain co-occurrence mining...")
                 await asyncio.to_thread(mine_cooccurrence_chains, 3)
                 last_mining_time = datetime.now()
+
+            # Weekly supply chain validation self-learning loop
+            if datetime.now() - last_validation_time >= timedelta(days=7):
+                print("[BG_WORKER] Running weekly supply chain validation & recalibration...")
+                await asyncio.to_thread(validate_and_recalibrate_chains)
+                last_validation_time = datetime.now()
                 
         except Exception as e:
             print(f"[BG_WORKER] Error in performance/learning loop: {e}")
@@ -573,10 +564,15 @@ async def start_paper_trading_loop():
     """3-minute async loop for alert-based auto paper trading and position exit monitoring (throttled to 10m off-market)."""
     await asyncio.sleep(20)  # Stagger startup
     from ..analytics.paper_trader import auto_execute_pending_alerts, process_paper_position_exits
+    from ..services.copilot_monitor import check_and_update_copilot_positions
     while True:
         try:
             await asyncio.to_thread(auto_execute_pending_alerts)
             await asyncio.to_thread(process_paper_position_exits)
+            try:
+                await asyncio.to_thread(check_and_update_copilot_positions)
+            except Exception as cp_err:
+                print(f"[BG_WORKER] Error in Co-Pilot monitor cycle: {cp_err}")
             await asyncio.to_thread(trim_process_memory)
         except Exception as e:
             print(f"[BG_WORKER] Error in paper trading loop: {e}")
@@ -665,7 +661,6 @@ def start_background_worker():
         asyncio.set_event_loop(loop)
         loop.run_until_complete(loop_func())
 
-    t_price       = threading.Thread(target=_thread_target, args=(start_price_loop,), daemon=True)
     t_scrape      = threading.Thread(target=_thread_target, args=(start_scrape_loop,), daemon=True)
     t_sentiment   = threading.Thread(target=_thread_target, args=(start_sentiment_loop,), daemon=True)
     t_fusion      = threading.Thread(target=_thread_target, args=(start_signal_fusion_loop,), daemon=True)
@@ -675,7 +670,6 @@ def start_background_worker():
     t_earnings    = threading.Thread(target=_thread_target, args=(start_earnings_calendar_loop,), daemon=True)
     t_sitrep      = threading.Thread(target=_thread_target, args=(start_sitrep_and_macro_monitor_loop,), daemon=True)
 
-    t_price.start()
     t_scrape.start()
     t_sentiment.start()
     t_fusion.start()
@@ -687,7 +681,7 @@ def start_background_worker():
 
     print(
         "[BG_WORKER] MIMIR background threads started:\n"
-        "  price=5m | scrape=5m (incl. EDGAR 8-K + surge detect) | sentiment=15m\n"
+        "  scrape=5m (incl. EDGAR 8-K + surge detect) | sentiment=15m\n"
         "  fusion=10m | fundamentals=12h | learning=1h | paper=3m | earnings-cal=24h | sitrep=30m"
     )
 

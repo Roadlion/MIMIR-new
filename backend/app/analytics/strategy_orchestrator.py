@@ -19,48 +19,27 @@ settings = get_settings()
 
 DEFAULT_ACTIVE_STRATEGIES = ["war_rig"]
 
-# Standard descriptions and icons for active math-named, asset-agnostic quants
+# Standard descriptions and icons for active streamlined strategies
 STRATEGY_METADATA = {
     "war_rig": {
         "name": "War Rig Convergence Engine",
         "category": "🌟 Flagship Quantitative Engine",
         "icon": "fas fa-car-side",
-        "description": "Unified 3-Cylinder Crankshaft: Sector Rotation + Catalyst Twin-Turbo + Microstructure (>=75% conviction, >=2.5:1 R/R). Selectable asset class: US Stocks.",
+        "description": "Unified 3-Cylinder Crankshaft: Sector Rotation + Catalyst Twin-Turbo (IHMR + Spillover v2) + Microstructure (>=78% conviction, >=2.5:1 R/R) + Polymarket Edge 4 Veto. US Stocks.",
         "is_flagship": True,
     },
-    "news_sentiment_momentum": {
-        "name": "News Sentiment Momentum",
-        "category": "📰 Macro & News Momentum",
-        "icon": "fas fa-newspaper",
-        "description": "Asset-agnostic DeepSeek news sentiment momentum with 1h/4h/1d trend, VIX/sector rotation guards, and wide 2.2x/4.0x ATR brackets (Gold / US Stocks / Both).",
+    "stat_arb": {
+        "name": "Stat-Arb APU (Kalman Pairs)",
+        "category": "🌟 Flagship Quantitative Engine",
+        "icon": "fas fa-balance-scale",
+        "description": "Dollar-beta neutral Kalman + OU cointegrated pairs trading with dynamic supply-chain pair discovery.",
         "is_flagship": True,
     },
     "ou_mean_reversion": {
-        "name": "OU Statistical Mean Reversion",
-        "category": "🔄 Trend & News Filtered Reversion",
+        "name": "OU Statistical Mean Reversion (Book 1)",
+        "category": "🔄 High-Vol Non-Equity Reversion",
         "icon": "fas fa-wave-square",
-        "description": "Ornstein-Uhlenbeck mean reversion with multi-horizon trend detection, news sentiment filter, reversal confirmation, and wide ATR/half-life brackets (Gold / US Stocks / Both).",
-        "is_flagship": False,
-    },
-    "rsi_trend_news": {
-        "name": "RSI Trend & News Reversion",
-        "category": "🔄 Trend & News Filtered Reversion",
-        "icon": "fas fa-sliders",
-        "description": "Unified RSI dip/spike reversion combined with EMA200/HTF trend detection, DeepSeek news sentiment, and sector rotation tailwinds (Gold / US Stocks / Both).",
-        "is_flagship": False,
-    },
-    "volume_exhaustion_reversal": {
-        "name": "Volume Exhaustion + OU Climax Reversal",
-        "category": "📊 Microstructure + OU Reversion",
-        "icon": "fas fa-chart-bar",
-        "description": "H1 high-volume tall-candle climax reversal with rejection-wick / 2-bar exhaustion confirmation and Ornstein-Uhlenbeck (OU) calibrator stretch & equilibrium detection (Gold / US Stocks / Both).",
-        "is_flagship": False,
-    },
-    "climax_m5_snapback": {
-        "name": "MTF H1-Climax -> M5 Top-of-Hour Snapback",
-        "category": "⚡ High-Vol Microstructure Scalper",
-        "icon": "fas fa-bolt",
-        "description": "Multi-timeframe Book 1 scalper: waits for an H1 high-volume climax (OU/RSI stretch) and enters on the HH:00 M5 rejection bar with climax-anchored hard SL, 25% retracement TP, and strict 30m time stop.",
+        "description": "Ornstein-Uhlenbeck mean reversion with Yang-Zhang/KER V2 regime routing, cascade guards, and news veto for Gold, Commodities, and Crypto.",
         "is_flagship": False,
     },
 }

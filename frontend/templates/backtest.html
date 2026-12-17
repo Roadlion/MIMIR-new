@@ -1191,6 +1191,9 @@
 
     // Load backtest configurations from history record
     function loadHistoryItem(item) {
+        if (typeof setBacktestMode === 'function') {
+            setBacktestMode('formula');
+        }
         document.getElementById('formulaInput').value = item.formula;
         document.getElementById('universe').value = item.universe;
         document.getElementById('style').value = item.style;

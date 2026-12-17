@@ -16,8 +16,10 @@ Setup:
 
 import requests
 import logging
+from datetime import datetime, timezone, timedelta
 from typing import Optional, List, Dict, Any
 from ..config import get_settings
+from .discord_routing import resolve_feature_target
 
 logger = logging.getLogger(__name__)
 settings = get_settings()
@@ -42,25 +44,88 @@ _CATALYST_LABELS = {
 
 def get_webhook_url(channel_type: str = "general") -> str:
     """
-    Resolves the appropriate Discord webhook URL based on channel_type:
-    - 'trades': settings.discord_webhook_trades or settings.discord_webhook_url
-    - 'macro': settings.discord_webhook_macro or settings.discord_webhook_url
-    - 'breaking': settings.discord_webhook_breaking or settings.discord_webhook_url
-    - 'general': settings.discord_webhook_url
+    Resolves the appropriate Discord webhook URL based on channel_type/feature_key,
+    honoring DB-persisted routing overrides and falling back to .env settings.
     Always strips whitespace to avoid invalid URL errors.
     """
-    ch = (channel_type or "general").lower().strip()
-    url = ""
-    if ch in ("trades", "trade"):
-        url = getattr(settings, "discord_webhook_trades", "")
-    elif ch in ("macro", "sitrep"):
-        url = getattr(settings, "discord_webhook_macro", "")
-    elif ch in ("breaking", "intel"):
-        url = getattr(settings, "discord_webhook_breaking", "")
+    target = resolve_feature_target(channel_type or "general")
+    if not target.get("enabled", True):
+        return ""
+    return (target.get("webhook_url") or "").strip()
 
-    if not url:
-        url = getattr(settings, "discord_webhook_url", "")
-    return (url or "").strip()
+
+def _has_discord_target(feature_key: str) -> bool:
+    """Returns True if an enabled webhook URL OR bot channel target exists for feature_key."""
+    target = resolve_feature_target(feature_key or "general")
+    if not target.get("enabled", True):
+        return False
+    if (target.get("webhook_url") or "").strip():
+        return True
+    channel_id = (target.get("channel_id") or "").strip()
+    bot_token = (getattr(settings, "discord_bot_token", "") or "").strip()
+    return bool(channel_id and bot_token)
+
+
+def _send_via_discord_target(
+    target: Dict[str, Any],
+    payload: Dict[str, Any],
+    label: str = "discord",
+) -> bool:
+    """
+    Dispatches a Discord message payload to either a Webhook URL or a Channel ID
+    via the Discord Bot REST API.
+    """
+    if not target.get("enabled", True):
+        return False
+
+    webhook_url = (target.get("webhook_url") or "").strip()
+    if webhook_url:
+        try:
+            resp = requests.post(webhook_url, json=payload, timeout=8, verify=False)
+            if resp.status_code in (200, 204):
+                logger.info(f"[DISCORD] Sent {label} via webhook.")
+                return True
+            logger.warning(f"[DISCORD] {label} webhook returned {resp.status_code}: {resp.text[:200]}")
+            return False
+        except Exception as e:
+            logger.error(f"[DISCORD] Failed webhook send for {label}: {e}")
+            return False
+
+    channel_id = (target.get("channel_id") or "").strip()
+    bot_token = (getattr(settings, "discord_bot_token", "") or "").strip()
+    if channel_id and bot_token:
+        bot_payload: Dict[str, Any] = {}
+        if payload.get("content"):
+            bot_payload["content"] = payload["content"]
+        if payload.get("embeds"):
+            bot_payload["embeds"] = payload["embeds"]
+        url = f"https://discord.com/api/v10/channels/{channel_id}/messages"
+        headers = {
+            "Authorization": f"Bot {bot_token}",
+            "Content-Type": "application/json",
+        }
+        try:
+            resp = requests.post(url, headers=headers, json=bot_payload, timeout=8, verify=False)
+            if resp.status_code in (200, 201, 204):
+                logger.info(f"[DISCORD] Sent {label} to channel {channel_id} via Bot REST.")
+                return True
+            logger.warning(f"[DISCORD] {label} Bot REST returned {resp.status_code}: {resp.text[:200]}")
+            return False
+        except Exception as e:
+            logger.error(f"[DISCORD] Failed Bot REST send for {label} (channel {channel_id}): {e}")
+            return False
+
+    return False
+
+
+def _dispatch_discord_payload(
+    feature_key: str,
+    payload: Dict[str, Any],
+    label: str = "",
+) -> bool:
+    """Resolves routing for feature_key and sends payload via webhook or Bot REST API."""
+    target = resolve_feature_target(feature_key)
+    return _send_via_discord_target(target, payload, label=label or feature_key)
 
 
 def _sentiment_bar(score: float) -> str:
@@ -113,8 +178,7 @@ def send_trade_alert(
     Returns True if the message was sent successfully, False otherwise.
     Silently skips if webhook is not configured.
     """
-    webhook_url = get_webhook_url("trades")
-    if not webhook_url:
+    if not _has_discord_target("trades"):
         return False  # Not configured — skip silently
 
     sentiment_score = sentiment_score or 0.0
@@ -356,17 +420,7 @@ def send_trade_alert(
         "username": "MIMIR Oracle",
     }
 
-    try:
-        resp = requests.post(webhook_url, json=payload, timeout=8, verify=False)
-        if resp.status_code in (200, 204):
-            logger.info(f"[DISCORD] Sent {signal_type} alert for {ticker} to Discord.")
-            return True
-        else:
-            logger.warning(f"[DISCORD] Webhook returned {resp.status_code}: {resp.text[:200]}")
-            return False
-    except Exception as e:
-        logger.error(f"[DISCORD] Failed to send alert for {ticker}: {e}")
-        return False
+    return _dispatch_discord_payload("trades", payload, label=f"{signal_type} {ticker}")
 
 
 def send_sitrep_notification(sitrep_data: dict) -> bool:
@@ -375,8 +429,7 @@ def send_sitrep_notification(sitrep_data: dict) -> bool:
     Summarizes macro posture, bond yields (e.g. 30Y Treasury yield lows),
     multi-day market narratives, and breaking global events.
     """
-    webhook_url = get_webhook_url("macro")
-    if not webhook_url:
+    if not _has_discord_target("macro"):
         return False
 
     title = f"🌐 **MIMIR GLOBAL MARKET SITUATION REPORT (SIT REP)**"
@@ -463,17 +516,7 @@ def send_sitrep_notification(sitrep_data: dict) -> bool:
         "username": "MIMIR Sit Rep",
     }
 
-    try:
-        resp = requests.post(webhook_url, json=payload, timeout=8, verify=False)
-        if resp.status_code in (200, 204):
-            logger.info("[DISCORD] Posted Sit Rep to Discord successfully.")
-            return True
-        else:
-            logger.warning(f"[DISCORD] Sit Rep webhook returned {resp.status_code}")
-            return False
-    except Exception as e:
-        logger.error(f"[DISCORD] Failed to send Sit Rep notification: {e}")
-        return False
+    return _dispatch_discord_payload("macro", payload, label="Sit Rep")
 
 
 def send_global_breaking_alert(
@@ -488,8 +531,7 @@ def send_global_breaking_alert(
     Posts an instant Breaking Global Alert embed for major market-moving events
     (wars, emergency press releases, central bank decisions, macro yield shocks).
     """
-    webhook_url = get_webhook_url("breaking")
-    if not webhook_url:
+    if not _has_discord_target("breaking"):
         return False
 
     color = 0xFF4C5B if sentiment_score < 0 else 0x00C896 if sentiment_score > 0 else 0xFF9800
@@ -539,12 +581,7 @@ def send_global_breaking_alert(
         "username": "MIMIR Global Sentinel",
     }
 
-    try:
-        resp = requests.post(webhook_url, json=payload, timeout=8, verify=False)
-        return resp.status_code in (200, 204)
-    except Exception as e:
-        logger.error(f"[DISCORD] Failed to post global breaking alert: {e}")
-        return False
+    return _dispatch_discord_payload("breaking", payload, label="Global Breaking Alert")
 
 
 # In-memory alert cache to prevent duplicate Discord spam for the same pair within 2 hours
@@ -599,8 +636,7 @@ def send_stat_arb_alert(
     """
     from datetime import datetime, timezone, timedelta
 
-    webhook_url = get_webhook_url("trades")
-    if not webhook_url:
+    if not _has_discord_target("stat_arb"):
         return False
 
     pair_key = f"{ticker1}:{ticker2}"
@@ -609,7 +645,8 @@ def send_stat_arb_alert(
     # 1. Anti-Spam Check: don't alert the same pair more than once every 2 hours
     last_sent = _RECENT_STAT_ARB_ALERTS.get(pair_key)
     if last_sent and (now_utc - last_sent) < timedelta(hours=2):
-        logger.info(f"[DISCORD] Stat-Arb alert for {pair_key} suppressed (sent {fmtTime(last_sent)} ago).")
+        mins = int((now_utc - last_sent).total_seconds() // 60)
+        logger.info(f"[DISCORD] Stat-Arb alert for {pair_key} suppressed (sent {mins}m ago).")
         return False
 
     # Color: Gold for High Conviction, Cyan for Confirmed, Purple for Medium
@@ -715,18 +752,10 @@ def send_stat_arb_alert(
         "username": "MIMIR Stat-Arb APU",
     }
 
-    try:
-        resp = requests.post(webhook_url, json=payload, timeout=8, verify=False)
-        if resp.status_code in (200, 204):
-            _RECENT_STAT_ARB_ALERTS[pair_key] = now_utc
-            logger.info(f"[DISCORD] Sent Stat-Arb APU alert for {pair_key} to Discord.")
-            return True
-        else:
-            logger.warning(f"[DISCORD] Stat-Arb webhook returned {resp.status_code}: {resp.text[:200]}")
-            return False
-    except Exception as e:
-        logger.error(f"[DISCORD] Failed to send Stat-Arb alert for {pair_key}: {e}")
-        return False
+    if _dispatch_discord_payload("stat_arb", payload, label=f"Stat-Arb {pair_key}"):
+        _RECENT_STAT_ARB_ALERTS[pair_key] = now_utc
+        return True
+    return False
 
 
 def send_ratchet_alert(
@@ -744,8 +773,7 @@ def send_ratchet_alert(
     Posts a rich Discord embed when a profit ratchet is triggered,
     notifying that profit has been locked in by raising the stop loss.
     """
-    webhook_url = get_webhook_url("trades")
-    if not webhook_url:
+    if not _has_discord_target("ratchets"):
         return False
 
     title = f"🔒 **PROFIT RATCHET ACTIVATED — `${ticker.upper()}`**"
@@ -797,12 +825,7 @@ def send_ratchet_alert(
         "username": "MIMIR Risk Sentinel",
     }
 
-    try:
-        resp = requests.post(webhook_url, json=payload, timeout=8, verify=False)
-        return resp.status_code in (200, 204)
-    except Exception as e:
-        logger.error(f"[DISCORD] Failed to send Ratchet alert for {ticker}: {e}")
-        return False
+    return _dispatch_discord_payload("ratchets", payload, label=f"Ratchet {ticker}")
 
 
 def send_trade_closed_alert(
@@ -818,8 +841,7 @@ def send_trade_closed_alert(
     """
     Posts a rich Discord embed when a trade is closed in MT5 (e.g. Trailing Stop, Ratchet Hit, Hold Days Expired).
     """
-    webhook_url = get_webhook_url("trades")
-    if not webhook_url:
+    if not _has_discord_target("ratchets"):
         return False
 
     is_profit = (realized_pnl is not None and realized_pnl > 0) or (exit_price > entry_price)
@@ -882,12 +904,7 @@ def send_trade_closed_alert(
         "username": "MIMIR Trade Execution",
     }
 
-    try:
-        resp = requests.post(webhook_url, json=payload, timeout=8, verify=False)
-        return resp.status_code in (200, 204)
-    except Exception as e:
-        logger.error(f"[DISCORD] Failed to send Trade Closed alert for {ticker}: {e}")
-        return False
+    return _dispatch_discord_payload("ratchets", payload, label=f"Trade Closed {ticker}")
 
 
 def send_macro_shock_alert(
@@ -900,8 +917,7 @@ def send_macro_shock_alert(
     """
     Posts an event-driven macro shock alert (VIX surge, bond yield breakout, SPY 50-SMA break, Fed stance flip).
     """
-    webhook_url = get_webhook_url("macro")
-    if not webhook_url:
+    if not _has_discord_target("macro"):
         return False
 
     color = 0xFF1744 if severity == "CRITICAL" else 0xFF9100 if severity == "HIGH" else 0x2979FF
@@ -942,12 +958,7 @@ def send_macro_shock_alert(
         "username": "MIMIR Macro Sentinel",
     }
 
-    try:
-        resp = requests.post(webhook_url, json=payload, timeout=8, verify=False)
-        return resp.status_code in (200, 204)
-    except Exception as e:
-        logger.error(f"[DISCORD] Failed to send Macro Shock alert: {e}")
-        return False
+    return _dispatch_discord_payload("macro", payload, label=f"Macro Shock {shock_type}")
 
 
 def send_market_session_briefing(
@@ -962,8 +973,7 @@ def send_market_session_briefing(
     """
     Posts a structured Pre-Market (09:00 ET) or Post-Market (16:30 ET) briefing to Discord.
     """
-    webhook_url = get_webhook_url("macro")
-    if not webhook_url:
+    if not _has_discord_target("macro"):
         return False
 
     is_pre = (session_type.upper() == "PRE_MARKET")
@@ -1053,15 +1063,41 @@ def send_market_session_briefing(
         "username": "MIMIR Market Dispatch",
     }
 
-    try:
-        resp = requests.post(webhook_url, json=payload, timeout=8, verify=False)
-        return resp.status_code in (200, 204)
-    except Exception as e:
-        logger.error(f"[DISCORD] Failed to send {session_type} briefing: {e}")
-        return False
+    return _dispatch_discord_payload("macro", payload, label=f"{session_type} Briefing")
 
 
 # ── Co-Pilot Personalized Multi-User Alert Functions ─────────────────────────
+
+def _resolve_copilot_webhook(user: Dict[str, Any], explicit_webhook: Optional[str] = None) -> Optional[str]:
+    """
+    Resolves the destination Discord webhook for a Co-Pilot user alert.
+    Rules:
+    1. If user is admin (id == 1 or username == 'admin'):
+       - Uses explicit_webhook if provided, or user.get("discord_webhook_trades"),
+         or falls back to the system admin webhook get_webhook_url("trades").
+    2. If user is NOT admin:
+       - Uses explicit_webhook if provided, or user.get("discord_webhook_trades").
+       - MUST NEVER fall back to get_webhook_url("trades").
+       - If the resolved webhook equals the admin webhook, suppress it to prevent cross-contamination.
+       - If no dedicated webhook is set, returns None (alert is logged in DB, but Discord ping suppressed).
+    """
+    username = str(user.get("username", "")).strip().lower()
+    is_admin = (user.get("id") == 1 or username == "admin")
+    admin_webhook = (get_webhook_url("trades") or "").strip()
+    target_url = (explicit_webhook or user.get("discord_webhook_trades") or "").strip()
+
+    if not target_url and is_admin:
+        target_url = admin_webhook
+
+    if not target_url:
+        return None
+
+    if not is_admin and admin_webhook and target_url == admin_webhook:
+        logger.info(f"[DISCORD] Suppressed alert for non-admin user '{user.get('username')}' destined for admin webhook.")
+        return None
+
+    return target_url
+
 
 def send_copilot_buy_alert(
     user: Dict[str, Any],
@@ -1072,7 +1108,7 @@ def send_copilot_buy_alert(
     Sends a personalized BUY alert tailored to an individual user's
     actual portfolio equity, dry powder, sector limit, and risk sizing.
     """
-    target_url = (webhook_url or user.get("discord_webhook_trades") or get_webhook_url("trades") or "").strip()
+    target_url = _resolve_copilot_webhook(user, webhook_url)
     if not target_url:
         return False
 
@@ -1199,7 +1235,7 @@ def send_copilot_ratchet_alert(
     Sends an alert instructing the user to ratchet up their real-life stop-loss order
     to lock in guaranteed profits.
     """
-    target_url = (webhook_url or user.get("discord_webhook_trades") or get_webhook_url("trades") or "").strip()
+    target_url = _resolve_copilot_webhook(user, webhook_url)
     if not target_url:
         return False
 
@@ -1275,7 +1311,7 @@ def send_copilot_exit_alert(
     Sends an alert instructing the user to close/sell their real-life position
     and notifying them of restored dry powder.
     """
-    target_url = (webhook_url or user.get("discord_webhook_trades") or get_webhook_url("trades") or "").strip()
+    target_url = _resolve_copilot_webhook(user, webhook_url)
     if not target_url:
         return False
 

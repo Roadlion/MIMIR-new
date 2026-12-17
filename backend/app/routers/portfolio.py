@@ -1,9 +1,15 @@
 # backend/app/routers/portfolio.py
 from fastapi import APIRouter, HTTPException, Query, Depends, Response
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
-from typing import List, Optional, Dict
-from datetime import datetime, timezone
+from typing import List, Optional, Dict, Any, Tuple
+from datetime import datetime, timezone, timedelta
 from decimal import Decimal
+import asyncio
+import hashlib
+import inspect
+import queue
+import threading
 import requests
 import json
 import csv
@@ -20,13 +26,37 @@ yf = LazyModule("yfinance")
 from ..database import get_db_connection_dict, get_db_connection
 from ..config import get_settings
 from ..auth import get_optional_current_user, get_current_user
-from ..sentiment.llm_client import send_chat_completion
+from ..sentiment.llm_client import send_chat_completion, stream_chat_completion
 from ..analytics.technical_analysis import find_support_resistance
 from ..services.sector_rotation_service import get_ticker_sector_tailwinds
 from ..analytics.war_rig_nitrous import get_nitrous_bridge
 
 router = APIRouter()
 settings = get_settings()
+
+_yf_tls = threading.local()
+_PORTFOLIO_CACHE_LOCK = threading.Lock()
+_ONLINE_NEWS_CACHE: Dict[str, Tuple[List[Dict], float]] = {}
+_MACRO_CACHE: Dict[str, Any] = {"data": None, "ts": 0.0}
+_FUNDAMENTALS_CACHE: Dict[str, Tuple[Dict[str, Any], float]] = {}
+_ADVICE_MEMORY_CACHE: Dict[int, Dict[str, Any]] = {}
+_ADVICE_TABLE_READY = False
+_ADVICE_CACHE_TTL_SEC = 1200  # 20 minutes
+
+
+def _get_yf_tls_session():
+    """Return a thread-local curl_cffi Session for yfinance calls."""
+    if not hasattr(_yf_tls, "session"):
+        from curl_cffi.requests import Session
+        sess = Session(impersonate="chrome")
+        sess.verify = False
+        sess.headers.update({
+            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+            "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8",
+            "Accept-Language": "en-US,en;q=0.9"
+        })
+        _yf_tls.session = sess
+    return _yf_tls.session
 
 class TransactionCreate(BaseModel):
     ticker: str
@@ -382,28 +412,43 @@ def get_portfolio(current_user: Optional[dict] = Depends(get_optional_current_us
         "total_api_costs": total_api_costs
     }
 
-@router.post("/portfolio", response_model=TransactionResponse)
-def add_transaction(tx: TransactionCreate, current_user: Optional[dict] = Depends(get_optional_current_user)):
-    user_id = current_user["id"] if current_user else 1
+def record_manual_transaction(
+    user_id: int,
+    ticker: str,
+    buy_price: float,
+    quantity: float,
+    transaction_type: str = "BUY",
+    order_date: Optional[datetime] = None,
+    brokerage_fee: float = 0.0,
+    regulatory_fee: float = 0.0,
+    other_fee: float = 0.0,
+) -> Dict[str, Any]:
+    """Validate and insert a MANUAL portfolio transaction, invalidating advice cache."""
+    clean_ticker = ticker.upper().strip().lstrip("$")
+    tx_type = (transaction_type or "BUY").upper().strip()
+    if not clean_ticker:
+        raise ValueError("Ticker symbol is required.")
+    if tx_type not in ("BUY", "SELL", "DIVIDEND"):
+        raise ValueError(f"Unsupported transaction type: {tx_type}")
+    if quantity <= 0:
+        raise ValueError("Quantity must be greater than zero.")
+    if buy_price <= 0 and tx_type in ("BUY", "SELL"):
+        raise ValueError("Price must be greater than zero.")
 
-    # Enforce GMT+7 (Asia/Bangkok) timezone for order date
-    from datetime import timezone, timedelta
     gmt_plus_7 = timezone(timedelta(hours=7))
-    if tx.order_date.tzinfo is None:
-        localized_date = tx.order_date.replace(tzinfo=gmt_plus_7)
-    else:
-        localized_date = tx.order_date.astimezone(gmt_plus_7)
-        
-    # Check current quantity for SELL validation
-    if tx.transaction_type.upper() == "SELL":
-        conn = get_db_connection_dict()
-        cur = conn.cursor()
-        try:
+    dt = order_date if order_date is not None else datetime.now(gmt_plus_7)
+    localized_date = dt.replace(tzinfo=gmt_plus_7) if dt.tzinfo is None else dt.astimezone(gmt_plus_7)
+
+    conn = get_db_connection_dict()
+    cur = conn.cursor()
+    try:
+        if tx_type == "SELL":
             cur.execute(f"""
                 SELECT transaction_type, quantity
                 FROM {settings.mimir_schema}.mimir_portfolio
                 WHERE user_id = %s AND ticker = %s
-            """, (user_id, tx.ticker.upper().strip()))
+                  AND (source IS NULL OR source = 'MANUAL' OR source = '')
+            """, (user_id, clean_ticker))
             existing_txs = cur.fetchall()
             current_qty = Decimal("0")
             for etx in existing_txs:
@@ -413,38 +458,104 @@ def add_transaction(tx: TransactionCreate, current_user: Optional[dict] = Depend
                     current_qty += eqty
                 elif etype == "SELL":
                     current_qty -= eqty
-            
-            sell_qty = Decimal(str(tx.quantity))
-            # If sell_qty is within 0.00001 of current_qty (e.g. user selling full position with float rounding),
-            # snap sell_qty exactly to current_qty to eliminate floating-point dust leftovers
-            if abs(sell_qty - current_qty) < Decimal("0.00001"):
-                tx.quantity = float(current_qty)
-            elif sell_qty > current_qty + Decimal("0.00001"):
-                raise HTTPException(
-                    status_code=400,
-                    detail=f"Cannot sell {tx.quantity} shares of {tx.ticker}. You only own {float(current_qty)} shares."
-                )
-        finally:
-            cur.close()
-            conn.close()
 
-    conn = get_db_connection_dict()
-    cur = conn.cursor()
-    try:
+            sell_qty = Decimal(str(quantity))
+            if abs(sell_qty - current_qty) < Decimal("0.00001"):
+                quantity = float(current_qty)
+            elif sell_qty > current_qty + Decimal("0.00001"):
+                raise ValueError(
+                    f"Cannot sell {quantity} shares of {clean_ticker}. You only own {float(current_qty)} shares."
+                )
+
         cur.execute(f"""
-            INSERT INTO {settings.mimir_schema}.mimir_portfolio (user_id, ticker, order_date, buy_price, quantity, transaction_type, brokerage_fee, regulatory_fee, other_fee)
-            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
-            RETURNING id, ticker, order_date, buy_price, quantity, transaction_type, created_at, brokerage_fee, regulatory_fee, other_fee
-        """, (user_id, tx.ticker.upper().strip(), localized_date, tx.buy_price, round(tx.quantity, 8), tx.transaction_type.upper(), tx.brokerage_fee or 0.0, tx.regulatory_fee or 0.0, tx.other_fee or 0.0))
-        new_tx = cur.fetchone()
+            INSERT INTO {settings.mimir_schema}.mimir_portfolio (
+                user_id, ticker, order_date, buy_price, quantity, transaction_type,
+                brokerage_fee, regulatory_fee, other_fee, source
+            )
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, 'MANUAL')
+            RETURNING id, ticker, order_date, buy_price, quantity, transaction_type, created_at,
+                      brokerage_fee, regulatory_fee, other_fee
+        """, (
+            user_id,
+            clean_ticker,
+            localized_date,
+            buy_price,
+            round(float(quantity), 8),
+            tx_type,
+            brokerage_fee or 0.0,
+            regulatory_fee or 0.0,
+            other_fee or 0.0,
+        ))
+        new_tx = dict(cur.fetchone())
         conn.commit()
+        invalidate_portfolio_advice_cache(user_id)
         return new_tx
-    except Exception as e:
+    except Exception:
         conn.rollback()
-        raise HTTPException(status_code=500, detail=f"Database error: {str(e)}")
+        raise
     finally:
         cur.close()
         conn.close()
+
+
+def delete_manual_transaction(user_id: int, tx_id: Optional[int] = None) -> Optional[Dict[str, Any]]:
+    """Delete a specific MANUAL transaction (or the most recent one if tx_id is None)."""
+    conn = get_db_connection_dict()
+    cur = conn.cursor()
+    try:
+        if tx_id is None:
+            cur.execute(f"""
+                SELECT id
+                FROM {settings.mimir_schema}.mimir_portfolio
+                WHERE user_id = %s
+                  AND (source IS NULL OR source = 'MANUAL' OR source = '')
+                ORDER BY created_at DESC, id DESC
+                LIMIT 1
+            """, (user_id,))
+            row = cur.fetchone()
+            if not row:
+                return None
+            tx_id = row["id"]
+
+        cur.execute(f"""
+            DELETE FROM {settings.mimir_schema}.mimir_portfolio
+            WHERE id = %s AND user_id = %s
+              AND (source IS NULL OR source = 'MANUAL' OR source = '')
+            RETURNING id, ticker, transaction_type, quantity, buy_price, order_date
+        """, (tx_id, user_id))
+        deleted = cur.fetchone()
+        conn.commit()
+        if deleted:
+            invalidate_portfolio_advice_cache(user_id)
+            return dict(deleted)
+        return None
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        cur.close()
+        conn.close()
+
+
+@router.post("/portfolio", response_model=TransactionResponse)
+def add_transaction(tx: TransactionCreate, current_user: Optional[dict] = Depends(get_optional_current_user)):
+    user_id = current_user["id"] if current_user else 1
+    try:
+        return record_manual_transaction(
+            user_id=user_id,
+            ticker=tx.ticker,
+            buy_price=tx.buy_price,
+            quantity=tx.quantity,
+            transaction_type=tx.transaction_type,
+            order_date=tx.order_date,
+            brokerage_fee=tx.brokerage_fee or 0.0,
+            regulatory_fee=tx.regulatory_fee or 0.0,
+            other_fee=tx.other_fee or 0.0,
+        )
+    except ValueError as ve:
+        raise HTTPException(status_code=400, detail=str(ve))
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Database error: {str(e)}")
 
 @router.put("/portfolio/{tx_id}", response_model=TransactionResponse)
 def edit_transaction(tx_id: int, tx: TransactionUpdate, current_user: Optional[dict] = Depends(get_optional_current_user)):
@@ -557,6 +668,7 @@ def edit_transaction(tx_id: int, tx: TransactionUpdate, current_user: Optional[d
               tx.brokerage_fee or 0.0, tx.regulatory_fee or 0.0, tx.other_fee or 0.0, tx_id, user_id))
         updated_tx = cur.fetchone()
         conn.commit()
+        invalidate_portfolio_advice_cache(user_id)
         return updated_tx
     except HTTPException:
         conn.rollback()
@@ -581,6 +693,7 @@ def delete_transaction(tx_id: int, current_user: Optional[dict] = Depends(get_op
             WHERE id = %s AND user_id = %s
         """, (tx_id, user_id))
         conn.commit()
+        invalidate_portfolio_advice_cache(user_id)
         return {"status": "success", "message": f"Transaction {tx_id} deleted."}
     except Exception as e:
         conn.rollback()
@@ -759,61 +872,85 @@ def export_portfolio_transactions(
 
 
 
+def _format_recency(pub_ts) -> str:
+    if not pub_ts:
+        return "Recent"
+    try:
+        if isinstance(pub_ts, (int, float)):
+            age_secs = max(0, int(time.time() - pub_ts))
+        else:
+            dt = datetime.fromisoformat(str(pub_ts).replace("Z", "+00:00"))
+            age_secs = max(0, int((datetime.now(timezone.utc) - dt).total_seconds()))
+        if age_secs < 3600:
+            return f"{max(1, age_secs // 60)}m ago"
+        if age_secs < 86400:
+            return f"{age_secs // 3600}h ago"
+        return f"{age_secs // 86400}d ago"
+    except Exception:
+        return "Recent"
+
+
 def fetch_online_stock_data(tickers: List[str]) -> Dict[str, List[Dict]]:
     if not tickers:
         return {}
-    from curl_cffi.requests import Session
-    session = Session(impersonate="chrome")
-    session.verify = False
-    session.headers.update({
-        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
-        "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8",
-        "Accept-Language": "en-US,en;q=0.9"
-    })
-    
+    now_ts = time.time()
+    news_by_ticker: Dict[str, List[Dict]] = {}
+    missing_tickers: List[str] = []
+
+    with _PORTFOLIO_CACHE_LOCK:
+        for ticker in tickers:
+            clean_t = ticker.strip().lstrip('$').upper()
+            cached = _ONLINE_NEWS_CACHE.get(clean_t)
+            if cached and (now_ts - cached[1] < 180.0):
+                news_by_ticker[ticker] = cached[0]
+            else:
+                missing_tickers.append(ticker)
+
+    if not missing_tickers:
+        return news_by_ticker
+
     def fetch_single_news(ticker):
         clean_ticker = ticker.strip().lstrip('$').upper()
         try:
+            session = _get_yf_tls_session()
             t = yf.Ticker(clean_ticker, session=session)
             news = t.news
             headlines = []
             if news:
                 for n in news[:5]:
-                    pub_ts = n.get("providerPublishTime")
-                    recency = "Recent"
-                    if pub_ts:
-                        age_secs = int(time.time() - pub_ts)
-                        if age_secs < 3600:
-                            recency = f"{max(1, age_secs // 60)}m ago"
-                        elif age_secs < 86400:
-                            recency = f"{age_secs // 3600}h ago"
-                        else:
-                            recency = f"{age_secs // 86400}d ago"
+                    content_obj = n.get("content") if isinstance(n.get("content"), dict) else {}
+                    title = n.get("title") or content_obj.get("title")
+                    if not title:
+                        continue
+                    publisher = (
+                        n.get("publisher")
+                        or (content_obj.get("provider") or {}).get("displayName")
+                        or "Market Wire"
+                    )
+                    pub_ts = n.get("providerPublishTime") or content_obj.get("pubDate")
                     headlines.append({
-                        "title": n.get("title"),
-                        "publisher": n.get("publisher", "Market Wire"),
-                        "recency": recency
+                        "title": title,
+                        "publisher": publisher,
+                        "recency": _format_recency(pub_ts)
                     })
-            return ticker, headlines
+            return ticker, clean_ticker, headlines
         except Exception:
-            return ticker, []
+            return ticker, clean_ticker, []
 
-    news_by_ticker = {}
-    with ThreadPoolExecutor(max_workers=5) as executor:
-        for tkr, items in executor.map(fetch_single_news, tickers):
+    with ThreadPoolExecutor(max_workers=min(len(missing_tickers), 6)) as executor:
+        for tkr, clean_t, items in executor.map(fetch_single_news, missing_tickers):
             news_by_ticker[tkr] = items
+            with _PORTFOLIO_CACHE_LOCK:
+                _ONLINE_NEWS_CACHE[clean_t] = (items, time.time())
     return news_by_ticker
 
+
 def fetch_macro_indicators() -> Dict[str, Dict]:
-    from curl_cffi.requests import Session
-    session = Session(impersonate="chrome")
-    session.verify = False
-    session.headers.update({
-        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
-        "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8",
-        "Accept-Language": "en-US,en;q=0.9"
-    })
-    
+    now_ts = time.time()
+    with _PORTFOLIO_CACHE_LOCK:
+        if _MACRO_CACHE["data"] is not None and (now_ts - _MACRO_CACHE["ts"] < 180.0):
+            return _MACRO_CACHE["data"]
+
     macro_symbols = {
         "S&P 500": "^GSPC",
         "Nasdaq 100": "^NDX",
@@ -822,40 +959,132 @@ def fetch_macro_indicators() -> Dict[str, Dict]:
         "US 10Y Yield": "^TNX",
         "Volatility (VIX)": "^VIX"
     }
-    
-    results = {}
-    for name, sym in macro_symbols.items():
+
+    def _fetch_macro(item):
+        name, sym = item
         try:
+            session = _get_yf_tls_session()
             t = yf.Ticker(sym, session=session)
             hist = t.history(period="5d")
             if not hist.empty:
                 curr = float(hist["Close"].iloc[-1])
                 prev = float(hist["Close"].iloc[-2]) if len(hist) > 1 else curr
                 pct_change = ((curr - prev) / prev * 100) if prev > 0 else 0.0
-                results[name] = {
-                    "value": curr,
-                    "change_pct": pct_change
-                }
+                return name, {"value": curr, "change_pct": pct_change}
         except Exception:
             pass
+        return name, None
+
+    results = {}
+    with ThreadPoolExecutor(max_workers=6) as executor:
+        for name, val in executor.map(_fetch_macro, macro_symbols.items()):
+            if val is not None:
+                results[name] = val
+
+    if results:
+        with _PORTFOLIO_CACHE_LOCK:
+            _MACRO_CACHE["data"] = results
+            _MACRO_CACHE["ts"] = time.time()
     return results
+
+
+def _default_trend_entry() -> Dict[str, Any]:
+    return {
+        "current_price": 0.0,
+        "change_5d_pct": 0.0,
+        "technical_analysis": {
+            "rsi_14": 50.0,
+            "dma_50": 0.0,
+            "dma_200": 0.0,
+            "volume_ratio": 1.0,
+            "price_trend_status": "Neutral",
+            "support": 0.0,
+            "resistance": 0.0,
+            "atr_14": 0.0,
+            "volatility_regime": "STABLE",
+            "ou_zscore": 0.0,
+            "wyckoff_seller_exhausted": False,
+            "execution_bounds": {
+                "trigger_price": 0.0,
+                "stop_loss": 0.0,
+                "target_price": 0.0,
+                "risk_reward_ratio": 2.5,
+                "upside_pct": 0.0,
+                "downside_pct": 0.0
+            }
+        },
+        "fundamental_analysis": {}
+    }
+
 
 def fetch_portfolio_price_trends(tickers: List[str]) -> Dict[str, Dict]:
     if not tickers:
         return {}
     trends = {}
-    
-    # 1. Fetch real-time live prices from mimir_hourly_ohlcv and MT5 bridge
+
+    clean_map = {t: t.strip().lstrip('$').upper() for t in tickers}
+    unique_symbols = list(set(clean_map.values()))
+
+    # 1. Fetch real-time live prices from mimir_latest_prices / MT5 / yfinance
     live_prices = fetch_current_prices(tickers)
-    
-    from curl_cffi.requests import Session
-    session = Session(impersonate="chrome")
-    session.verify = False
-    session.headers.update({
-        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
-        "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8",
-        "Accept-Language": "en-US,en;q=0.9"
-    })
+
+    # 2. Batch-fetch cached daily OHLCV (200+ trading days) & fundamentals from PostgreSQL (<15ms total)
+    db_ohlcv: Dict[str, pd.DataFrame] = {}
+    db_fundamentals: Dict[str, Dict[str, Any]] = {}
+    today_date = datetime.now(timezone.utc).date()
+
+    try:
+        conn = get_db_connection_dict()
+        cur = conn.cursor()
+        cur.execute(f"""
+            SELECT ticker, date, open, high, low, close, volume
+            FROM {settings.mimir_schema}.v_mimir_daily_ohlcv
+            WHERE ticker = ANY(%s)
+              AND date >= CURRENT_DATE - INTERVAL '320 days'
+            ORDER BY ticker, date ASC
+        """, (unique_symbols,))
+        rows_by_sym: Dict[str, List[Dict]] = {}
+        for r in cur.fetchall():
+            sym = str(r["ticker"]).upper()
+            rows_by_sym.setdefault(sym, []).append(r)
+
+        for sym, rows in rows_by_sym.items():
+            if len(rows) >= 30:
+                last_dt = rows[-1]["date"]
+                if hasattr(last_dt, "date"):
+                    last_dt = last_dt.date()
+                if last_dt and (today_date - last_dt).days <= 5:
+                    df = pd.DataFrame(rows)
+                    df.rename(columns={
+                        "open": "Open", "high": "High", "low": "Low",
+                        "close": "Close", "volume": "Volume"
+                    }, inplace=True)
+                    for col in ("Open", "High", "Low", "Close", "Volume"):
+                        df[col] = pd.to_numeric(df[col], errors="coerce").fillna(0.0)
+                    db_ohlcv[sym] = df
+
+        cur.execute(f"""
+            SELECT ticker, pe_ratio, debt_to_equity, price_to_book, operating_margin, eps_growth, ev_ebitda, roe
+            FROM {settings.mimir_schema}.mimir_asset_fundamentals
+            WHERE ticker = ANY(%s)
+        """, (unique_symbols,))
+        for fr in cur.fetchall():
+            sym = str(fr["ticker"]).upper()
+            fdict = {
+                "pe_ratio": float(fr["pe_ratio"]) if fr.get("pe_ratio") is not None else None,
+                "pb_ratio": float(fr["price_to_book"]) if fr.get("price_to_book") is not None else None,
+                "debt_to_equity": float(fr["debt_to_equity"]) if fr.get("debt_to_equity") is not None else None,
+                "profit_margin": float(fr["operating_margin"]) if fr.get("operating_margin") is not None else None,
+                "eps_growth": float(fr["eps_growth"]) if fr.get("eps_growth") is not None else None,
+                "ev_ebitda": float(fr["ev_ebitda"]) if fr.get("ev_ebitda") is not None else None,
+                "roe": float(fr["roe"]) if fr.get("roe") is not None else None,
+            }
+            db_fundamentals[sym] = {k: v for k, v in fdict.items() if v is not None}
+
+        cur.close()
+        conn.close()
+    except Exception as db_err:
+        print(f"[PORTFOLIO TRENDS] DB batch lookup fallback: {db_err}")
 
     # Bong Strats Quantitative Indicators
     try:
@@ -864,290 +1093,378 @@ def fetch_portfolio_price_trends(tickers: List[str]) -> Dict[str, Dict]:
         compute_volatility_regime = None
         compute_ou_features = None
 
-    def fetch_single(t_symbol):
-        try:
-            clean_symbol = t_symbol.strip().lstrip('$').upper()
-            live_p = live_prices.get(clean_symbol, 0.0) or live_prices.get(t_symbol, 0.0)
-            t = yf.Ticker(clean_symbol, session=session)
-            
-            # Fetch 200 days of history for technical analysis
-            hist = t.history(period="200d")
-            techs = {
-                "rsi_14": 50.0,
-                "dma_50": 0.0,
-                "dma_200": 0.0,
-                "volume_ratio": 1.0,
-                "price_trend_status": "Neutral",
-                "support": 0.0,
-                "resistance": 0.0,
-                "atr_14": 0.0,
-                "volatility_regime": "STABLE",
-                "ou_zscore": 0.0,
-                "wyckoff_seller_exhausted": False,
-                "execution_bounds": {
-                    "trigger_price": 0.0,
-                    "stop_loss": 0.0,
-                    "target_price": 0.0,
-                    "risk_reward_ratio": 2.5,
-                    "upside_pct": 0.0,
-                    "downside_pct": 0.0
-                }
-            }
-            
-            current_price = float(live_p) if live_p > 0 else 0.0
-            change_5d_pct = 0.0
-            
-            if not hist.empty:
-                current_price = float(hist["Close"].iloc[-1])
-                # Overlay real-time live tick price if fresh and available
-                if live_p > 0:
-                    current_price = float(live_p)
-                    # Update latest bar close with the live tick price to ensure freshest technicals
-                    hist.iloc[-1, hist.columns.get_loc("Close")] = current_price
-                    if current_price > float(hist["High"].iloc[-1]):
-                        hist.iloc[-1, hist.columns.get_loc("High")] = current_price
-                    if current_price < float(hist["Low"].iloc[-1]):
-                        hist.iloc[-1, hist.columns.get_loc("Low")] = current_price
+    def _compute_metrics(hist: pd.DataFrame, live_p: float, info: Dict[str, Any]) -> Dict[str, Any]:
+        techs = _default_trend_entry()["technical_analysis"]
+        current_price = float(live_p) if live_p > 0 else 0.0
+        change_5d_pct = 0.0
 
-                price_5d_ago = float(hist["Close"].iloc[-5]) if len(hist) >= 5 else float(hist["Close"].iloc[0])
-                change_5d_pct = ((current_price - price_5d_ago) / price_5d_ago * 100) if price_5d_ago > 0 else 0.0
-                
-                # Compute Moving Averages
-                closes = hist["Close"]
-                volumes = hist["Volume"]
-                highs = hist["High"]
-                lows = hist["Low"]
-                
-                dma50 = float(closes.tail(50).mean()) if len(closes) >= 50 else current_price
-                dma200 = float(closes.mean()) if len(closes) >= 200 else dma50
-                
-                # Compute RSI 14
-                rsi14 = 50.0
-                if len(closes) >= 15:
-                    delta = closes.diff()
-                    gain = delta.clip(lower=0)
-                    loss = -delta.clip(upper=0)
-                    avg_gain = gain.rolling(window=14).mean()
-                    avg_loss = loss.rolling(window=14).mean()
-                    rs = avg_gain / avg_loss
-                    rsi_series = 100 - (100 / (1 + rs))
-                    rsi14 = float(rsi_series.fillna(50.0).iloc[-1])
-                    
-                # Compute Volume Ratio (current vs 20-day average)
-                vol_ratio = 1.0
-                if len(volumes) >= 5:
-                    avg_vol = float(volumes.tail(20).mean())
-                    if avg_vol > 0:
-                        vol_ratio = float(volumes.iloc[-1] / avg_vol)
-                        
-                # Determine price trend classification
-                trend_status = "Neutral"
-                if current_price > dma50 and dma50 > dma200:
-                    trend_status = "Strongly Bullish (Golden Cross/Uptrend)"
-                elif current_price > dma50:
-                    trend_status = "Moderately Bullish (Above 50 DMA)"
-                elif current_price < dma50 and dma50 < dma200:
-                    trend_status = "Strongly Bearish (Death Cross/Downtrend)"
-                elif current_price < dma50:
-                    trend_status = "Moderately Bearish (Below 50 DMA)"
+        if hist is not None and not hist.empty:
+            hist = hist.copy()
+            current_price = float(hist["Close"].iloc[-1])
+            if live_p > 0:
+                current_price = float(live_p)
+                hist.iloc[-1, hist.columns.get_loc("Close")] = current_price
+                if current_price > float(hist["High"].iloc[-1]):
+                    hist.iloc[-1, hist.columns.get_loc("High")] = current_price
+                if current_price < float(hist["Low"].iloc[-1]):
+                    hist.iloc[-1, hist.columns.get_loc("Low")] = current_price
 
-                # Support & Resistance
-                support, resistance = find_support_resistance(highs, lows, closes)
+            price_5d_ago = float(hist["Close"].iloc[-5]) if len(hist) >= 5 else float(hist["Close"].iloc[0])
+            change_5d_pct = ((current_price - price_5d_ago) / price_5d_ago * 100) if price_5d_ago > 0 else 0.0
 
-                # 14-day ATR & War Rig Execution Bounds (1.5x ATR Stop, 3.0x ATR Target, R/R >= 2.5:1)
-                tr1 = highs - lows
-                tr2 = (highs - closes.shift(1)).abs()
-                tr3 = (lows - closes.shift(1)).abs()
-                tr = pd.concat([tr1, tr2, tr3], axis=1).max(axis=1)
-                atr = float(tr.rolling(14).mean().iloc[-1]) if len(tr) >= 14 else current_price * 0.03
-                if math.isnan(atr) or atr <= 0:
-                    atr = current_price * 0.03
+            closes = hist["Close"]
+            volumes = hist["Volume"]
+            highs = hist["High"]
+            lows = hist["Low"]
 
-                sl_dist = max(0.038 * current_price, min(0.065 * current_price, 1.5 * atr))
-                tp_dist = max(0.120 * current_price, min(0.250 * current_price, 3.0 * atr))
-                tp_dist = max(tp_dist, sl_dist * 2.50)
+            dma50 = float(closes.tail(50).mean()) if len(closes) >= 50 else current_price
+            dma200 = float(closes.mean()) if len(closes) >= 200 else dma50
 
-                stop_loss = round(current_price - sl_dist, 2)
-                target_price = round(current_price + tp_dist, 2)
-                rr_ratio = round((target_price - current_price) / max(0.01, (current_price - stop_loss)), 2)
-                upside_pct = round(((target_price / current_price) - 1.0) * 100.0, 1) if current_price > 0 else 0.0
-                downside_pct = round((1.0 - (stop_loss / current_price)) * 100.0, 1) if current_price > 0 else 0.0
+            rsi14 = 50.0
+            if len(closes) >= 15:
+                delta = closes.diff()
+                gain = delta.clip(lower=0)
+                loss = -delta.clip(upper=0)
+                avg_gain = gain.rolling(window=14).mean()
+                avg_loss = loss.rolling(window=14).mean()
+                rs = avg_gain / avg_loss
+                rsi_series = 100 - (100 / (1 + rs))
+                rsi14 = float(rsi_series.fillna(50.0).iloc[-1])
 
-                # Volatility Regime
-                vol_regime = "STABLE"
-                if compute_volatility_regime is not None:
-                    try:
-                        df_norm = hist.rename(columns={'Open': 'open', 'High': 'high', 'Low': 'low', 'Close': 'close', 'Volume': 'volume'})
-                        v_reg = compute_volatility_regime(df_norm)
-                        vol_regime = str(v_reg.iloc[-1]) if not v_reg.empty else "STABLE"
-                    except Exception:
-                        vol_regime = "STABLE"
-                else:
-                    if len(closes) >= 20:
-                        sma20 = closes.rolling(20).mean()
-                        std20 = closes.rolling(20).std()
-                        bw = (4 * std20) / sma20
-                        bw_curr = float(bw.iloc[-1])
-                        bw_avg = float(bw.rolling(50, min_periods=20).mean().iloc[-1]) if len(bw) >= 20 else bw_curr
-                        if bw_curr < bw_avg * 0.75:
-                            vol_regime = "SQUEEZE"
-                        elif bw_curr > bw_avg * 1.40:
-                            vol_regime = "EXHAUSTION"
-                        elif bw_curr > bw_avg:
-                            vol_regime = "EXPANDING"
+            vol_ratio = 1.0
+            if len(volumes) >= 5:
+                avg_vol = float(volumes.tail(20).mean())
+                if avg_vol > 0:
+                    vol_ratio = float(volumes.iloc[-1] / avg_vol)
 
-                # Ornstein-Uhlenbeck SDE Mean-Reversion Z-score
-                ou_z = 0.0
-                if compute_ou_features is not None:
-                    try:
-                        df_norm = hist.rename(columns={'Open': 'open', 'High': 'high', 'Low': 'low', 'Close': 'close', 'Volume': 'volume'})
-                        ou_df = compute_ou_features(df_norm, lookback=min(40, len(df_norm) - 1))
-                        ou_z = float(ou_df["ou_zscore"].iloc[-1]) if pd.notna(ou_df["ou_zscore"].iloc[-1]) else 0.0
-                    except Exception:
-                        ou_z = 0.0
+            trend_status = "Neutral"
+            if current_price > dma50 and dma50 > dma200:
+                trend_status = "Strongly Bullish (Golden Cross/Uptrend)"
+            elif current_price > dma50:
+                trend_status = "Moderately Bullish (Above 50 DMA)"
+            elif current_price < dma50 and dma50 < dma200:
+                trend_status = "Strongly Bearish (Death Cross/Downtrend)"
+            elif current_price < dma50:
+                trend_status = "Moderately Bearish (Below 50 DMA)"
 
-                # Wyckoff Seller Absorption
-                seller_exhausted = False
+            support, resistance = find_support_resistance(highs, lows, closes)
+
+            tr1 = highs - lows
+            tr2 = (highs - closes.shift(1)).abs()
+            tr3 = (lows - closes.shift(1)).abs()
+            tr = pd.concat([tr1, tr2, tr3], axis=1).max(axis=1)
+            atr = float(tr.rolling(14).mean().iloc[-1]) if len(tr) >= 14 else current_price * 0.03
+            if math.isnan(atr) or atr <= 0:
+                atr = current_price * 0.03
+
+            sl_dist = max(0.038 * current_price, min(0.065 * current_price, 1.5 * atr))
+            tp_dist = max(0.120 * current_price, min(0.250 * current_price, 3.0 * atr))
+            tp_dist = max(tp_dist, sl_dist * 2.50)
+
+            stop_loss = round(current_price - sl_dist, 2)
+            target_price = round(current_price + tp_dist, 2)
+            rr_ratio = round((target_price - current_price) / max(0.01, (current_price - stop_loss)), 2)
+            upside_pct = round(((target_price / current_price) - 1.0) * 100.0, 1) if current_price > 0 else 0.0
+            downside_pct = round((1.0 - (stop_loss / current_price)) * 100.0, 1) if current_price > 0 else 0.0
+
+            vol_regime = "STABLE"
+            if compute_volatility_regime is not None:
                 try:
-                    if len(hist) >= 22:
-                        prior_vol = volumes.shift(1).rolling(20, min_periods=10).mean()
-                        prev_bar = hist.iloc[-2]
-                        curr_bar = hist.iloc[-1]
-                        prev_avg = prior_vol.iloc[-2]
-                        is_vol_surge = (pd.notna(prev_avg) and prev_avg > 0 and float(prev_bar["Volume"]) >= prev_avg * 1.5)
-                        bearish_surge = is_vol_surge and (float(prev_bar["Close"]) < float(prev_bar["Open"]))
-                        seller_exhausted = bool(bearish_surge and (float(curr_bar["Low"]) >= float(prev_bar["Low"])) and (float(curr_bar["Close"]) > float(curr_bar["Open"])))
+                    df_norm = hist.rename(columns={'Open': 'open', 'High': 'high', 'Low': 'low', 'Close': 'close', 'Volume': 'volume'})
+                    v_reg = compute_volatility_regime(df_norm)
+                    vol_regime = str(v_reg.iloc[-1]) if not v_reg.empty else "STABLE"
                 except Exception:
-                    pass
-                    
-                techs = {
-                    "rsi_14": round(rsi14, 2),
-                    "dma_50": round(dma50, 2),
-                    "dma_200": round(dma200, 2),
-                    "volume_ratio": round(vol_ratio, 2),
-                    "price_trend_status": trend_status,
-                    "support": round(support, 2),
-                    "resistance": round(resistance, 2),
-                    "atr_14": round(atr, 2),
-                    "volatility_regime": vol_regime,
-                    "ou_zscore": round(ou_z, 2),
-                    "wyckoff_seller_exhausted": seller_exhausted,
-                    "execution_bounds": {
-                        "trigger_price": current_price,
-                        "stop_loss": stop_loss,
-                        "target_price": target_price,
-                        "risk_reward_ratio": rr_ratio,
-                        "upside_pct": upside_pct,
-                        "downside_pct": downside_pct
-                    }
-                }
-            
-            # Fetch fundamental details
-            info = {}
+                    vol_regime = "STABLE"
+            elif len(closes) >= 20:
+                sma20 = closes.rolling(20).mean()
+                std20 = closes.rolling(20).std()
+                bw = (4 * std20) / sma20
+                bw_curr = float(bw.iloc[-1])
+                bw_avg = float(bw.rolling(50, min_periods=20).mean().iloc[-1]) if len(bw) >= 20 else bw_curr
+                if bw_curr < bw_avg * 0.75:
+                    vol_regime = "SQUEEZE"
+                elif bw_curr > bw_avg * 1.40:
+                    vol_regime = "EXHAUSTION"
+                elif bw_curr > bw_avg:
+                    vol_regime = "EXPANDING"
+
+            ou_z = 0.0
+            if compute_ou_features is not None:
+                try:
+                    df_norm = hist.rename(columns={'Open': 'open', 'High': 'high', 'Low': 'low', 'Close': 'close', 'Volume': 'volume'})
+                    ou_df = compute_ou_features(df_norm, lookback=min(40, len(df_norm) - 1))
+                    ou_z = float(ou_df["ou_zscore"].iloc[-1]) if pd.notna(ou_df["ou_zscore"].iloc[-1]) else 0.0
+                except Exception:
+                    ou_z = 0.0
+
+            seller_exhausted = False
             try:
-                raw_info = t.info
-                if raw_info:
-                    info = {
-                        "pe_ratio": raw_info.get("trailingPE"),
-                        "forward_pe": raw_info.get("forwardPE"),
-                        "peg_ratio": raw_info.get("pegRatio"),
-                        "pb_ratio": raw_info.get("priceToBook"),
-                        "debt_to_equity": raw_info.get("debtToEquity"),
-                        "dividend_yield": raw_info.get("dividendYield"),
-                        "profit_margin": raw_info.get("profitMargins"),
-                        "market_cap": raw_info.get("marketCap")
-                    }
+                if len(hist) >= 22:
+                    prior_vol = volumes.shift(1).rolling(20, min_periods=10).mean()
+                    prev_bar = hist.iloc[-2]
+                    curr_bar = hist.iloc[-1]
+                    prev_avg = prior_vol.iloc[-2]
+                    is_vol_surge = (pd.notna(prev_avg) and prev_avg > 0 and float(prev_bar["Volume"]) >= prev_avg * 1.5)
+                    bearish_surge = is_vol_surge and (float(prev_bar["Close"]) < float(prev_bar["Open"]))
+                    seller_exhausted = bool(bearish_surge and (float(curr_bar["Low"]) >= float(prev_bar["Low"])) and (float(curr_bar["Close"]) > float(curr_bar["Open"])))
             except Exception:
                 pass
-                
-            return t_symbol, {
-                "current_price": current_price,
-                "change_5d_pct": change_5d_pct,
-                "technical_analysis": techs,
-                "fundamental_analysis": info
-            }
-        except Exception:
-            pass
-        return t_symbol, None
 
-    with ThreadPoolExecutor(max_workers=5) as executor:
-        results = executor.map(fetch_single, tickers)
-        for t_symbol, data in results:
-            if data is not None:
-                trends[t_symbol] = data
-            else:
-                trends[t_symbol] = {
-                    "current_price": 0.0,
-                    "change_5d_pct": 0.0,
-                    "technical_analysis": {
-                        "rsi_14": 50.0,
-                        "dma_50": 0.0,
-                        "dma_200": 0.0,
-                        "volume_ratio": 1.0,
-                        "price_trend_status": "Neutral",
-                        "support": 0.0,
-                        "resistance": 0.0,
-                        "atr_14": 0.0,
-                        "volatility_regime": "STABLE",
-                        "ou_zscore": 0.0,
-                        "wyckoff_seller_exhausted": False,
-                        "execution_bounds": {
-                            "trigger_price": 0.0,
-                            "stop_loss": 0.0,
-                            "target_price": 0.0,
-                            "risk_reward_ratio": 2.5,
-                            "upside_pct": 0.0,
-                            "downside_pct": 0.0
-                        }
-                    },
-                    "fundamental_analysis": {}
+            techs = {
+                "rsi_14": round(rsi14, 2),
+                "dma_50": round(dma50, 2),
+                "dma_200": round(dma200, 2),
+                "volume_ratio": round(vol_ratio, 2),
+                "price_trend_status": trend_status,
+                "support": round(support, 2),
+                "resistance": round(resistance, 2),
+                "atr_14": round(atr, 2),
+                "volatility_regime": vol_regime,
+                "ou_zscore": round(ou_z, 2),
+                "wyckoff_seller_exhausted": seller_exhausted,
+                "execution_bounds": {
+                    "trigger_price": current_price,
+                    "stop_loss": stop_loss,
+                    "target_price": target_price,
+                    "risk_reward_ratio": rr_ratio,
+                    "upside_pct": upside_pct,
+                    "downside_pct": downside_pct
                 }
-                
+            }
+
+        return {
+            "current_price": current_price,
+            "change_5d_pct": change_5d_pct,
+            "technical_analysis": techs,
+            "fundamental_analysis": info
+        }
+
+    def fetch_single(t_symbol):
+        try:
+            clean_symbol = clean_map[t_symbol]
+            live_p = live_prices.get(clean_symbol, 0.0) or live_prices.get(t_symbol, 0.0)
+
+            hist = db_ohlcv.get(clean_symbol)
+            info = db_fundamentals.get(clean_symbol)
+
+            if hist is not None:
+                # DB hit: check memory fundamentals cache if DB fundamentals missing, avoid slow t.info on hot path
+                if info is None:
+                    with _PORTFOLIO_CACHE_LOCK:
+                        cached_f = _FUNDAMENTALS_CACHE.get(clean_symbol)
+                        if cached_f and (time.time() - cached_f[1] < 3600.0):
+                            info = cached_f[0]
+                return t_symbol, _compute_metrics(hist, live_p, info or {})
+
+            # Fallback to yfinance only when DB OHLCV is absent/stale
+            session = _get_yf_tls_session()
+            t = yf.Ticker(clean_symbol, session=session)
+            hist = t.history(period="200d")
+
+            if info is None:
+                with _PORTFOLIO_CACHE_LOCK:
+                    cached_f = _FUNDAMENTALS_CACHE.get(clean_symbol)
+                    if cached_f and (time.time() - cached_f[1] < 3600.0):
+                        info = cached_f[0]
+            if info is None:
+                info = {}
+                try:
+                    raw_info = t.info
+                    if raw_info:
+                        raw_dict = {
+                            "pe_ratio": raw_info.get("trailingPE"),
+                            "forward_pe": raw_info.get("forwardPE"),
+                            "peg_ratio": raw_info.get("pegRatio"),
+                            "pb_ratio": raw_info.get("priceToBook"),
+                            "debt_to_equity": raw_info.get("debtToEquity"),
+                            "dividend_yield": raw_info.get("dividendYield"),
+                            "profit_margin": raw_info.get("profitMargins"),
+                            "market_cap": raw_info.get("marketCap")
+                        }
+                        info = {k: v for k, v in raw_dict.items() if v is not None}
+                except Exception:
+                    pass
+                with _PORTFOLIO_CACHE_LOCK:
+                    _FUNDAMENTALS_CACHE[clean_symbol] = (info, time.time())
+
+            return t_symbol, _compute_metrics(hist, live_p, info)
+        except Exception:
+            return t_symbol, None
+
+    with ThreadPoolExecutor(max_workers=min(len(tickers), 8)) as executor:
+        for t_symbol, data in executor.map(fetch_single, tickers):
+            trends[t_symbol] = data if data is not None else _default_trend_entry()
+
     return trends
 
-@router.get("/portfolio/advice")
-def get_portfolio_advice(current_user: Optional[dict] = Depends(get_optional_current_user)):
-    user_id = current_user["id"] if current_user else 1
-
-    # 1. Fetch current portfolio
-    conn = get_db_connection_dict()
-    cur = conn.cursor()
-    
-    cur.execute(f"""
-        SELECT ticker, buy_price, quantity, transaction_type, order_date
-        FROM {settings.mimir_schema}.mimir_portfolio
-        WHERE user_id = %s
-    """, (user_id,))
-    txs = cur.fetchall()
-    
-    if not txs:
+def _ensure_advice_cache_table():
+    global _ADVICE_TABLE_READY
+    if _ADVICE_TABLE_READY:
+        return
+    try:
+        conn = get_db_connection()
+        cur = conn.cursor()
+        cur.execute(f"""
+            CREATE TABLE IF NOT EXISTS {settings.mimir_schema}.mimir_portfolio_advice_cache (
+                user_id INTEGER PRIMARY KEY,
+                holdings_hash TEXT NOT NULL,
+                advice_html TEXT NOT NULL,
+                generated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+            )
+        """)
+        conn.commit()
         cur.close()
         conn.close()
-        return {
-            "advice": "<div class='p-6 text-center text-[#8BA4A8] font-mono'>Add active transactions to your portfolio to activate the War Rig AI Sentinel strategic diagnostic!</div>"
+        _ADVICE_TABLE_READY = True
+    except Exception as e:
+        print(f"[PORTFOLIO ADVICE CACHE] Table init warning: {e}")
+
+
+def invalidate_portfolio_advice_cache(user_id: int):
+    with _PORTFOLIO_CACHE_LOCK:
+        _ADVICE_MEMORY_CACHE.pop(user_id, None)
+    try:
+        _ensure_advice_cache_table()
+        conn = get_db_connection()
+        cur = conn.cursor()
+        cur.execute(
+            f"DELETE FROM {settings.mimir_schema}.mimir_portfolio_advice_cache WHERE user_id = %s",
+            (user_id,)
+        )
+        conn.commit()
+        cur.close()
+        conn.close()
+    except Exception:
+        pass
+
+
+def _get_cached_advice(user_id: int, holdings_hash: str) -> Optional[Dict[str, str]]:
+    now_ts = time.time()
+    with _PORTFOLIO_CACHE_LOCK:
+        entry = _ADVICE_MEMORY_CACHE.get(user_id)
+        if entry and entry.get("holdings_hash") == holdings_hash and (now_ts - entry.get("ts", 0.0) < _ADVICE_CACHE_TTL_SEC):
+            return {
+                "advice": entry["advice"],
+                "generated_at": entry["generated_at"],
+                "cached": True
+            }
+
+    try:
+        _ensure_advice_cache_table()
+        conn = get_db_connection_dict()
+        cur = conn.cursor()
+        cur.execute(f"""
+            SELECT holdings_hash, advice_html, generated_at
+            FROM {settings.mimir_schema}.mimir_portfolio_advice_cache
+            WHERE user_id = %s
+        """, (user_id,))
+        row = cur.fetchone()
+        cur.close()
+        conn.close()
+        if row and row.get("holdings_hash") == holdings_hash and row.get("generated_at"):
+            gen_dt = row["generated_at"]
+            if gen_dt.tzinfo is None:
+                gen_dt = gen_dt.replace(tzinfo=timezone.utc)
+            age_sec = (datetime.now(timezone.utc) - gen_dt).total_seconds()
+            if age_sec < _ADVICE_CACHE_TTL_SEC:
+                gen_iso = gen_dt.isoformat()
+                with _PORTFOLIO_CACHE_LOCK:
+                    _ADVICE_MEMORY_CACHE[user_id] = {
+                        "holdings_hash": holdings_hash,
+                        "advice": row["advice_html"],
+                        "generated_at": gen_iso,
+                        "ts": time.time() - max(0.0, age_sec)
+                    }
+                return {
+                    "advice": row["advice_html"],
+                    "generated_at": gen_iso,
+                    "cached": True
+                }
+    except Exception as e:
+        print(f"[PORTFOLIO ADVICE CACHE] Read error: {e}")
+    return None
+
+
+def _save_cached_advice(user_id: int, holdings_hash: str, advice_html: str, generated_at: str):
+    if not advice_html or "Error generating War Rig AI advice" in advice_html:
+        return
+    with _PORTFOLIO_CACHE_LOCK:
+        _ADVICE_MEMORY_CACHE[user_id] = {
+            "holdings_hash": holdings_hash,
+            "advice": advice_html,
+            "generated_at": generated_at,
+            "ts": time.time()
         }
-        
-    # Group transactions by ticker
-    raw_holdings = {}
+    try:
+        _ensure_advice_cache_table()
+        conn = get_db_connection()
+        cur = conn.cursor()
+        cur.execute(f"""
+            INSERT INTO {settings.mimir_schema}.mimir_portfolio_advice_cache (user_id, holdings_hash, advice_html, generated_at)
+            VALUES (%s, %s, %s, %s)
+            ON CONFLICT (user_id) DO UPDATE
+            SET holdings_hash = EXCLUDED.holdings_hash,
+                advice_html = EXCLUDED.advice_html,
+                generated_at = EXCLUDED.generated_at
+        """, (user_id, holdings_hash, advice_html, generated_at))
+        conn.commit()
+        cur.close()
+        conn.close()
+    except Exception as e:
+        print(f"[PORTFOLIO ADVICE CACHE] Write error: {e}")
+
+
+def _sanitize_advice_html(content: str) -> str:
+    content = (content or "").strip()
+    if content.startswith("```"):
+        content = re.sub(r'^```[a-zA-Z]*\s*', '', content)
+    if content.endswith("```"):
+        content = re.sub(r'\s*```$', '', content)
+
+    # Strip any <style>...</style>, <script>...</script>, and global wrapper tags to prevent document style leaks
+    content = re.sub(r'<style[^>]*>[\s\S]*?</style>', '', content, flags=re.IGNORECASE)
+    content = re.sub(r'<script[^>]*>[\s\S]*?</script>', '', content, flags=re.IGNORECASE)
+    content = re.sub(r'<head[^>]*>[\s\S]*?</head>', '', content, flags=re.IGNORECASE)
+    content = re.sub(r'<!DOCTYPE[^>]*>', '', content, flags=re.IGNORECASE)
+    content = re.sub(r'</?(?:html|head|body)[^>]*>', '', content, flags=re.IGNORECASE)
+    content = re.sub(r'<link[^>]*rel=["\']stylesheet["\'][^>]*>', '', content, flags=re.IGNORECASE)
+    return content.strip()
+
+
+def _compute_portfolio_holdings_and_hash(user_id: int) -> Tuple[List[Dict[str, Any]], str]:
+    conn = get_db_connection_dict()
+    cur = conn.cursor()
+    try:
+        cur.execute(f"""
+            SELECT ticker, buy_price, quantity, transaction_type, order_date
+            FROM {settings.mimir_schema}.mimir_portfolio
+            WHERE user_id = %s
+        """, (user_id,))
+        txs = cur.fetchall()
+    finally:
+        cur.close()
+        conn.close()
+
+    if not txs:
+        return [], ""
+
+    raw_holdings: Dict[str, List[Dict]] = {}
     for tx in txs:
         ticker = tx["ticker"].upper()
-        if ticker not in raw_holdings:
-            raw_holdings[ticker] = []
-        raw_holdings[ticker].append(tx)
-        
-    portfolio_list = []
+        raw_holdings.setdefault(ticker, []).append(tx)
+
+    portfolio_list: List[Dict[str, Any]] = []
     for ticker, txs_list in raw_holdings.items():
         txs_sorted = sorted(txs_list, key=lambda x: x["order_date"])
-        
         qty_sum = 0.0
         avg_buy = 0.0
         realized_pl = 0.0
-        
+
         for tx in txs_sorted:
             tx_qty = float(tx["quantity"])
             tx_price = float(tx["buy_price"])
             tx_type = tx.get("transaction_type", "BUY").upper()
-            
+
             if tx_type == "BUY":
                 if qty_sum + tx_qty > 0:
                     avg_buy = (qty_sum * avg_buy + tx_qty * tx_price) / (qty_sum + tx_qty)
@@ -1157,7 +1474,7 @@ def get_portfolio_advice(current_user: Optional[dict] = Depends(get_optional_cur
             elif tx_type == "SELL":
                 realized_pl += tx_qty * (tx_price - avg_buy)
                 qty_sum -= tx_qty
-            
+
             qty_sum = round(qty_sum, 8)
             if qty_sum <= 0.00001:
                 qty_sum = 0.0
@@ -1169,103 +1486,177 @@ def get_portfolio_advice(current_user: Optional[dict] = Depends(get_optional_cur
                 "avg_price": avg_buy,
                 "realized_pl": realized_pl
             })
-            
+
+    portfolio_list.sort(key=lambda p: p["ticker"])
+    sig_str = json.dumps(
+        [(p["ticker"], round(p["quantity"], 6), round(p["avg_price"], 4)) for p in portfolio_list],
+        separators=(",", ":")
+    )
+    holdings_hash = hashlib.sha256(sig_str.encode("utf-8")).hexdigest()[:24]
+    return portfolio_list, holdings_hash
+
+
+def _compact_nitrous_directive(directive: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    if not directive:
+        return None
+    keep_keys = (
+        "mode", "strategy_name", "primary_action", "recommended_strategy",
+        "action_summary", "execution_order", "expiration", "expiration_date",
+        "expiration_label", "dte", "is_credit", "net_type", "net_amount",
+        "max_profit", "max_loss", "asymmetry_ratio", "breakeven", "rationale"
+    )
+    comp = {k: directive[k] for k in keep_keys if k in directive and directive[k] is not None}
+    if "legs" in directive and isinstance(directive["legs"], list):
+        comp["legs"] = [
+            {
+                k: leg[k]
+                for k in ("action", "direction", "contract_type", "strike", "expiration", "premium")
+                if k in leg
+            }
+            for leg in directive["legs"]
+        ]
+    return comp
+
+
+def _build_portfolio_advice_context(user_id: int) -> Dict[str, Any]:
+    portfolio_list, holdings_hash = _compute_portfolio_holdings_and_hash(user_id)
+    if not portfolio_list:
+        return {
+            "empty": True,
+            "holdings_hash": holdings_hash,
+            "empty_html": "<div class='p-6 text-center text-[#8BA4A8] font-mono'>Add active transactions to your portfolio to activate the War Rig AI Sentinel strategic diagnostic!</div>"
+        }
+
     tickers_list = [p["ticker"] for p in portfolio_list]
     tickers_tuple = tuple(tickers_list)
-    
-    # 2. Get recent sentiment impacts and detailed NLP reasoning for the user's stocks
-    sentiment_data = []
-    if tickers_tuple:
-        if len(tickers_tuple) == 1:
-            query = f"""
-                SELECT si.ticker, AVG(si.sentiment_score) as avg_score, COUNT(DISTINCT a.id) as article_count,
-                       json_agg(json_build_object(
-                           'title', a.title,
-                           'source', a.source_name,
-                           'published_ts', to_char(a.published_ts, 'YYYY-MM-DD HH24:MI'),
-                           'age_hours', round((EXTRACT(EPOCH FROM (NOW() - a.published_ts))/3600.0)::numeric, 1),
-                           'reasoning', si.reasoning,
-                           'score', round(si.sentiment_score::numeric, 2),
-                           'direction', si.direction,
-                           'is_spillover', COALESCE(si.is_spillover, false),
-                           'spillover_source_asset', si.spillover_source_asset
-                       ) ORDER BY a.published_ts DESC) as articles
-                FROM {settings.mimir_schema}.mimir_sentiment_impacts si
-                JOIN {settings.mimir_schema}.mimir_raw_articles a ON si.article_id = a.id
-                WHERE si.ticker = %s AND a.published_ts > NOW() - INTERVAL '14 days'
-                GROUP BY si.ticker
-            """
-            cur.execute(query, (tickers_tuple[0],))
-        else:
-            query = f"""
-                SELECT si.ticker, AVG(si.sentiment_score) as avg_score, COUNT(DISTINCT a.id) as article_count,
-                       json_agg(json_build_object(
-                           'title', a.title,
-                           'source', a.source_name,
-                           'published_ts', to_char(a.published_ts, 'YYYY-MM-DD HH24:MI'),
-                           'age_hours', round((EXTRACT(EPOCH FROM (NOW() - a.published_ts))/3600.0)::numeric, 1),
-                           'reasoning', si.reasoning,
-                           'score', round(si.sentiment_score::numeric, 2),
-                           'direction', si.direction,
-                           'is_spillover', COALESCE(si.is_spillover, false),
-                           'spillover_source_asset', si.spillover_source_asset
-                       ) ORDER BY a.published_ts DESC) as articles
-                FROM {settings.mimir_schema}.mimir_sentiment_impacts si
-                JOIN {settings.mimir_schema}.mimir_raw_articles a ON si.article_id = a.id
-                WHERE si.ticker IN %s AND a.published_ts > NOW() - INTERVAL '14 days'
-                GROUP BY si.ticker
-            """
-            cur.execute(query, (tickers_tuple,))
-        sentiment_data = cur.fetchall()
 
-    # 3. Upcoming earnings calendar lookup
-    earnings_calendar_map = {}
-    if tickers_list:
+    def _query_db_core():
+        conn = get_db_connection_dict()
+        cur = conn.cursor()
+        sentiment_data = []
+        earnings_calendar_map = {}
+        picks = []
+        try:
+            if tickers_tuple:
+                if len(tickers_tuple) == 1:
+                    query = f"""
+                        SELECT si.ticker, AVG(si.sentiment_score) as avg_score, COUNT(DISTINCT a.id) as article_count,
+                               json_agg(json_build_object(
+                                   'title', a.title,
+                                   'source', a.source_name,
+                                   'published_ts', to_char(a.published_ts, 'YYYY-MM-DD HH24:MI'),
+                                   'age_hours', round((EXTRACT(EPOCH FROM (NOW() - a.published_ts))/3600.0)::numeric, 1),
+                                   'reasoning', si.reasoning,
+                                   'score', round(si.sentiment_score::numeric, 2),
+                                   'direction', si.direction,
+                                   'is_spillover', COALESCE(si.is_spillover, false),
+                                   'spillover_source_asset', si.spillover_source_asset
+                               ) ORDER BY a.published_ts DESC) as articles
+                        FROM {settings.mimir_schema}.mimir_sentiment_impacts si
+                        JOIN {settings.mimir_schema}.mimir_raw_articles a ON si.article_id = a.id
+                        WHERE si.ticker = %s AND a.published_ts > NOW() - INTERVAL '14 days'
+                        GROUP BY si.ticker
+                    """
+                    cur.execute(query, (tickers_tuple[0],))
+                else:
+                    query = f"""
+                        SELECT si.ticker, AVG(si.sentiment_score) as avg_score, COUNT(DISTINCT a.id) as article_count,
+                               json_agg(json_build_object(
+                                   'title', a.title,
+                                   'source', a.source_name,
+                                   'published_ts', to_char(a.published_ts, 'YYYY-MM-DD HH24:MI'),
+                                   'age_hours', round((EXTRACT(EPOCH FROM (NOW() - a.published_ts))/3600.0)::numeric, 1),
+                                   'reasoning', si.reasoning,
+                                   'score', round(si.sentiment_score::numeric, 2),
+                                   'direction', si.direction,
+                                   'is_spillover', COALESCE(si.is_spillover, false),
+                                   'spillover_source_asset', si.spillover_source_asset
+                               ) ORDER BY a.published_ts DESC) as articles
+                        FROM {settings.mimir_schema}.mimir_sentiment_impacts si
+                        JOIN {settings.mimir_schema}.mimir_raw_articles a ON si.article_id = a.id
+                        WHERE si.ticker IN %s AND a.published_ts > NOW() - INTERVAL '14 days'
+                        GROUP BY si.ticker
+                    """
+                    cur.execute(query, (tickers_tuple,))
+                sentiment_data = cur.fetchall()
+
+                try:
+                    cur.execute(f"""
+                        SELECT ticker, company_name, earnings_date, earnings_time, estimated_eps
+                        FROM {settings.mimir_schema}.mimir_earnings_calendar
+                        WHERE ticker = ANY(%s) AND earnings_date >= CURRENT_DATE
+                        ORDER BY earnings_date ASC
+                    """, (tickers_list,))
+                    for er in cur.fetchall():
+                        t_k = er["ticker"].upper()
+                        if t_k not in earnings_calendar_map:
+                            edate = er["earnings_date"]
+                            days_until = (edate - datetime.now(timezone.utc).date()).days if hasattr(edate, "strftime") else None
+                            earnings_calendar_map[t_k] = {
+                                "company_name": er["company_name"],
+                                "earnings_date": edate.strftime('%Y-%m-%d') if hasattr(edate, "strftime") else str(edate),
+                                "days_until": days_until,
+                                "earnings_time": er["earnings_time"] or "N/A",
+                                "estimated_eps": float(er["estimated_eps"]) if er["estimated_eps"] is not None else None
+                            }
+                except Exception as ec_err:
+                    print(f"[PORTFOLIO EARNINGS ERROR] {ec_err}")
+
+            query_picks = f"""
+                SELECT si.ticker, si.asset_name, AVG(si.sentiment_score) as score, COUNT(DISTINCT a.id) as count,
+                       json_agg(json_build_object('title', a.title, 'reasoning', si.reasoning, 'source', a.source_name) ORDER BY a.published_ts DESC) as articles
+                FROM {settings.mimir_schema}.mimir_sentiment_impacts si
+                JOIN {settings.mimir_schema}.mimir_raw_articles a ON si.article_id = a.id
+                WHERE si.ticker IS NOT NULL AND si.asset_category = 'EQUITY'
+                  AND a.published_ts > NOW() - INTERVAL '7 days'
+                GROUP BY si.ticker, si.asset_name
+                HAVING AVG(si.sentiment_score) > 0.15 AND COUNT(DISTINCT a.id) >= 1
+                ORDER BY score DESC, count DESC
+                LIMIT 5
+            """
+            cur.execute(query_picks)
+            picks = cur.fetchall()
+        finally:
+            cur.close()
+            conn.close()
+        return sentiment_data, earnings_calendar_map, picks
+
+    def _fetch_war_rig_signals():
+        signals_out = []
+        conn = get_db_connection_dict()
+        cur = conn.cursor()
         try:
             cur.execute(f"""
-                SELECT ticker, company_name, earnings_date, earnings_time, estimated_eps
-                FROM {settings.mimir_schema}.mimir_earnings_calendar
-                WHERE ticker = ANY(%s) AND earnings_date >= CURRENT_DATE
-                ORDER BY earnings_date ASC
-            """, (tickers_list,))
-            for er in cur.fetchall():
-                t_k = er["ticker"].upper()
-                if t_k not in earnings_calendar_map:
-                    edate = er["earnings_date"]
-                    days_until = (edate - datetime.now(timezone.utc).date()).days if hasattr(edate, "strftime") else None
-                    earnings_calendar_map[t_k] = {
-                        "company_name": er["company_name"],
-                        "earnings_date": edate.strftime('%Y-%m-%d') if hasattr(edate, "strftime") else str(edate),
-                        "days_until": days_until,
-                        "earnings_time": er["earnings_time"] or "N/A",
-                        "estimated_eps": float(er["estimated_eps"]) if er["estimated_eps"] is not None else None
-                    }
-        except Exception as ec_err:
-            print(f"[PORTFOLIO EARNINGS ERROR] {ec_err}")
+                SELECT ticker, signal_type, trigger_price, target_price, stop_loss, conviction_score,
+                       catalyst_type, holding_period, investment_thesis, headline, reason, created_at
+                FROM {settings.mimir_schema}.mimir_trade_signals
+                WHERE catalyst_type = 'WAR_RIG_CONVERGENCE'
+                ORDER BY created_at DESC
+                LIMIT 5
+            """)
+            sig_rows = cur.fetchall()
+        except Exception as wr_err:
+            print(f"[PORTFOLIO WAR RIG SIGNALS ERROR] {wr_err}")
+            sig_rows = []
+        finally:
+            cur.close()
+            conn.close()
 
-    # 4. Fetch live War Rig Convergence signals from alpha pipeline
-    war_rig_signals = []
-    try:
-        cur.execute(f"""
-            SELECT ticker, signal_type, trigger_price, target_price, stop_loss, conviction_score,
-                   catalyst_type, holding_period, investment_thesis, headline, reason, created_at
-            FROM {settings.mimir_schema}.mimir_trade_signals
-            WHERE catalyst_type = 'WAR_RIG_CONVERGENCE'
-            ORDER BY created_at DESC
-            LIMIT 5
-        """)
-        for s_row in cur.fetchall():
+        if not sig_rows:
+            return signals_out
+
+        bridge = get_nitrous_bridge()
+
+        def _process_signal(s_row):
             trig = float(s_row["trigger_price"]) if s_row["trigger_price"] is not None else 0.0
             targ = float(s_row["target_price"]) if s_row["target_price"] is not None else 0.0
             sl = float(s_row["stop_loss"]) if s_row["stop_loss"] is not None else 0.0
             rr = round((targ - trig) / max(0.01, (trig - sl)), 2) if (trig - sl) > 0 else 2.5
             conv = float(s_row["conviction_score"]) if s_row["conviction_score"] is not None else 0.75
 
-            # Solve exact Nitrous Pod options deployment
-            nitrous_deployment = None
             nitrous_directive = None
             try:
-                deployment = get_nitrous_bridge().generate_nitrous_deployment({
+                deployment = bridge.generate_nitrous_deployment({
                     "ticker": s_row["ticker"],
                     "trigger_price": trig,
                     "target_price": targ,
@@ -1275,12 +1666,15 @@ def get_portfolio_advice(current_user: Optional[dict] = Depends(get_optional_cur
                     "holding_period": s_row["holding_period"],
                     "investment_thesis": s_row["investment_thesis"]
                 })
-                nitrous_deployment = deployment
-                nitrous_directive = deployment.get("nitrous_options_directive")
+                nitrous_directive = _compact_nitrous_directive(deployment.get("nitrous_options_directive"))
             except Exception as n_err:
                 print(f"[PORTFOLIO WAR RIG NITROUS ERROR] {s_row['ticker']}: {n_err}")
 
-            war_rig_signals.append({
+            thesis_text = str(s_row["investment_thesis"] or "")
+            if len(thesis_text) > 400:
+                thesis_text = thesis_text[:397] + "..."
+
+            return {
                 "ticker": s_row["ticker"],
                 "signal_type": s_row["signal_type"],
                 "trigger_price": trig,
@@ -1291,114 +1685,82 @@ def get_portfolio_advice(current_user: Optional[dict] = Depends(get_optional_cur
                 "conviction_pct": round(conv * 100 if conv <= 1.0 else conv, 0),
                 "headline": s_row["headline"],
                 "holding_period": s_row["holding_period"],
-                "investment_thesis": s_row["investment_thesis"],
-                "nitrous_options_directive": nitrous_directive,
-                "nitrous_deployment": nitrous_deployment
-            })
-    except Exception as wr_err:
-        print(f"[PORTFOLIO WAR RIG SIGNALS ERROR] {wr_err}")
+                "investment_thesis": thesis_text,
+                "nitrous_options_directive": nitrous_directive
+            }
 
-    # 5. Sector Tailwinds for user's tickers
-    sector_tailwinds = {}
-    for ticker in tickers_list:
+        with ThreadPoolExecutor(max_workers=min(len(sig_rows), 5)) as sig_exec:
+            signals_out = list(sig_exec.map(_process_signal, sig_rows))
+        return signals_out
+
+    def _fetch_sector_tailwinds():
+        sector_map = {}
+        conn = get_db_connection()
         try:
-            st = get_ticker_sector_tailwinds(ticker, conn=conn)
-            sector_tailwinds[ticker] = {
-                "sector_name": st.get("sector_name", "General Market"),
-                "sector_phase": st.get("phase", "CONSOLIDATION"),
-                "rs_5d_vs_spy": float(st.get("rs_5d", 0.0)),
-                "sector_thesis": st.get("sector_thesis", "")
-            }
-        except Exception:
-            sector_tailwinds[ticker] = {
-                "sector_name": "General Market",
-                "sector_phase": "CONSOLIDATION",
-                "rs_5d_vs_spy": 0.0,
-                "sector_thesis": "Sector tracking neutral."
-            }
-        
-    # 6. Get top positive sentiment equities in the last 7 days as candidates for stock picks
-    query_picks = f"""
-        SELECT si.ticker, si.asset_name, AVG(si.sentiment_score) as score, COUNT(DISTINCT a.id) as count,
-               json_agg(json_build_object('title', a.title, 'reasoning', si.reasoning, 'source', a.source_name) ORDER BY a.published_ts DESC) as articles
-        FROM {settings.mimir_schema}.mimir_sentiment_impacts si
-        JOIN {settings.mimir_schema}.mimir_raw_articles a ON si.article_id = a.id
-        WHERE si.ticker IS NOT NULL AND si.asset_category = 'EQUITY'
-          AND a.published_ts > NOW() - INTERVAL '7 days'
-        GROUP BY si.ticker, si.asset_name
-        HAVING AVG(si.sentiment_score) > 0.15 AND COUNT(DISTINCT a.id) >= 1
-        ORDER BY score DESC, count DESC
-        LIMIT 5
-    """
-    cur.execute(query_picks)
-    picks = cur.fetchall()
-    
-    cur.close()
-    conn.close()
-    
-    # 7. Real-time online data, macro indicators, and technical price trends
-    online_news = fetch_online_stock_data(tickers_list)
-    macro_trends = fetch_macro_indicators()
-    price_trends = fetch_portfolio_price_trends(tickers_list)
-    
-    # Enrich portfolio_list with profit, price movement, technical indicators, fundamental metrics, sector, and bounds
+            for ticker in tickers_list:
+                try:
+                    st = get_ticker_sector_tailwinds(ticker, conn=conn)
+                    sector_map[ticker] = {
+                        "sector_name": st.get("sector_name", "General Market"),
+                        "sector_phase": st.get("phase", "CONSOLIDATION"),
+                        "rs_5d_vs_spy": float(st.get("rs_5d", 0.0))
+                    }
+                except Exception:
+                    sector_map[ticker] = {
+                        "sector_name": "General Market",
+                        "sector_phase": "CONSOLIDATION",
+                        "rs_5d_vs_spy": 0.0
+                    }
+        finally:
+            conn.close()
+        return sector_map
+
+    # Execute all independent data pipelines concurrently
+    with ThreadPoolExecutor(max_workers=6) as executor:
+        fut_db = executor.submit(_query_db_core)
+        fut_wr = executor.submit(_fetch_war_rig_signals)
+        fut_sec = executor.submit(_fetch_sector_tailwinds)
+        fut_news = executor.submit(fetch_online_stock_data, tickers_list)
+        fut_macro = executor.submit(fetch_macro_indicators)
+        fut_trends = executor.submit(fetch_portfolio_price_trends, tickers_list)
+
+        sentiment_data, earnings_calendar_map, picks = fut_db.result()
+        war_rig_signals = fut_wr.result()
+        sector_tailwinds = fut_sec.result()
+        online_news = fut_news.result()
+        macro_trends = fut_macro.result()
+        price_trends = fut_trends.result()
+
+    bridge = get_nitrous_bridge()
     enriched_portfolio = []
     for p in portfolio_list:
         ticker = p["ticker"]
         qty = p["quantity"]
         avg_price = p["avg_price"]
         realized_pl = p["realized_pl"]
-        
-        trend = price_trends.get(ticker, {
-            "current_price": 0.0,
-            "change_5d_pct": 0.0,
-            "technical_analysis": {
-                "rsi_14": 50.0,
-                "dma_50": 0.0,
-                "dma_200": 0.0,
-                "volume_ratio": 1.0,
-                "price_trend_status": "Neutral",
-                "support": 0.0,
-                "resistance": 0.0,
-                "atr_14": 0.0,
-                "volatility_regime": "STABLE",
-                "ou_zscore": 0.0,
-                "wyckoff_seller_exhausted": False,
-                "execution_bounds": {
-                    "trigger_price": 0.0,
-                    "stop_loss": 0.0,
-                    "target_price": 0.0,
-                    "risk_reward_ratio": 2.5,
-                    "upside_pct": 0.0,
-                    "downside_pct": 0.0
-                }
-            },
-            "fundamental_analysis": {}
-        })
-        current_price = trend["current_price"]
-        if current_price == 0.0:
-            current_price = avg_price
-            
+
+        trend = price_trends.get(ticker) or _default_trend_entry()
+        current_price = trend["current_price"] or avg_price
+
         cost_basis = qty * avg_price
         current_val = qty * current_price
         unrealized_pl = current_val - cost_basis
         unrealized_pl_pct = (unrealized_pl / cost_basis * 100) if cost_basis > 0 else 0.0
 
-        # Calculate exact Nitrous Options Directive for this holding
-        ta_bounds = trend.get("technical_analysis", {}).get("execution_bounds", {})
-        ta_info = trend.get("technical_analysis", {})
+        ta_raw = trend.get("technical_analysis", {})
+        ta_bounds = ta_raw.get("execution_bounds", {})
         sl_val = float(ta_bounds.get("stop_loss", 0.0))
         tp_val = float(ta_bounds.get("target_price", 0.0))
-        atr_val = float(ta_info.get("atr_14", 0.0))
-        regime_val = str(ta_info.get("volatility_regime", "STABLE"))
-        rsi_val = float(ta_info.get("rsi_14", 50.0))
+        atr_val = float(ta_raw.get("atr_14", 0.0))
+        regime_val = str(ta_raw.get("volatility_regime", "STABLE"))
+        rsi_val = float(ta_raw.get("rsi_14", 50.0))
         sec_ctx = sector_tailwinds.get(ticker, {})
         sec_phase = str(sec_ctx.get("sector_phase", "CONSOLIDATION"))
         earn_info = earnings_calendar_map.get(ticker, None)
 
         holding_nitrous = None
         try:
-            holding_nitrous = get_nitrous_bridge().generate_holding_nitrous_directive(
+            raw_hn = bridge.generate_holding_nitrous_directive(
                 ticker=ticker,
                 spot_price=current_price,
                 stop_loss=sl_val,
@@ -1410,59 +1772,70 @@ def get_portfolio_advice(current_user: Optional[dict] = Depends(get_optional_cur
                 earnings_calendar=earn_info,
                 unrealized_pl_pct=unrealized_pl_pct
             )
+            holding_nitrous = _compact_nitrous_directive(raw_hn)
         except Exception as hn_err:
             print(f"[NITROUS HOLDING DIRECTIVE ERROR] {ticker}: {hn_err}")
 
+        # Avoid duplicating execution_bounds inside technical_analysis in the prompt
+        ta_compact = {k: v for k, v in ta_raw.items() if k != "execution_bounds"}
+        fund_compact = {
+            k: round(v, 3) if isinstance(v, float) else v
+            for k, v in (trend.get("fundamental_analysis") or {}).items()
+            if v is not None
+        }
+
         enriched_portfolio.append({
             "ticker": ticker,
-            "quantity": qty,
-            "avg_buy_price": avg_price,
-            "current_price": current_price,
-            "cost_basis": cost_basis,
-            "current_value": current_val,
-            "unrealized_profit_loss": unrealized_pl,
-            "unrealized_profit_loss_pct": unrealized_pl_pct,
-            "realized_profit_loss": realized_pl,
-            "total_profit_loss": unrealized_pl + realized_pl,
+            "quantity": round(qty, 4),
+            "avg_buy_price": round(avg_price, 2),
+            "current_price": round(current_price, 2),
+            "cost_basis": round(cost_basis, 2),
+            "current_value": round(current_val, 2),
+            "unrealized_profit_loss": round(unrealized_pl, 2),
+            "unrealized_profit_loss_pct": round(unrealized_pl_pct, 2),
+            "realized_profit_loss": round(realized_pl, 2),
+            "total_profit_loss": round(unrealized_pl + realized_pl, 2),
             "recent_price_movement": {
-                "current_price": current_price,
-                "change_5d_pct": trend["change_5d_pct"]
+                "current_price": round(current_price, 2),
+                "change_5d_pct": round(float(trend.get("change_5d_pct", 0.0)), 2)
             },
-            "technical_analysis": trend.get("technical_analysis", {}),
-            "fundamental_analysis": trend.get("fundamental_analysis", {}),
-            "sector_context": sector_tailwinds.get(ticker, {}),
-            "earnings_calendar": earnings_calendar_map.get(ticker, None),
-            "asymmetric_execution_bounds": trend.get("technical_analysis", {}).get("execution_bounds", {}),
+            "technical_analysis": ta_compact,
+            "fundamental_analysis": fund_compact,
+            "sector_context": sec_ctx,
+            "earnings_calendar": earn_info,
+            "asymmetric_execution_bounds": ta_bounds,
             "nitrous_options_directive": holding_nitrous
         })
 
-        
-    # Format top sentiment picks with catalyst headlines
     formatted_picks = []
     for pk in picks:
         top_art = pk["articles"][0] if pk.get("articles") else {}
+        reasoning_text = str(top_art.get("reasoning") or "Positive fundamental sentiment momentum")
+        if len(reasoning_text) > 250:
+            reasoning_text = reasoning_text[:247] + "..."
         formatted_picks.append({
             "ticker": pk["ticker"],
             "name": pk["asset_name"],
-            "sentiment_score": float(pk["score"]),
+            "sentiment_score": round(float(pk["score"]), 2),
             "mentions": pk["count"],
             "catalyst_headline": top_art.get("title", "Bullish institutional accumulation"),
-            "catalyst_reasoning": top_art.get("reasoning", "Positive fundamental sentiment momentum"),
+            "catalyst_reasoning": reasoning_text,
             "catalyst_source": top_art.get("source", "MIMIR Scraper"),
             "catalyst_age_hours": top_art.get("age_hours")
         })
 
-    # Format portfolio sentiment detail
     portfolio_sentiment_detail = []
     for s in sentiment_data:
         articles_formatted = []
-        for art in (s["articles"] or [])[:4]:
+        for art in (s["articles"] or [])[:3]:
+            r_txt = str(art.get("reasoning") or "")
+            if len(r_txt) > 250:
+                r_txt = r_txt[:247] + "..."
             articles_formatted.append({
                 "title": art.get("title"),
                 "source": art.get("source"),
-                "published_ts": art.get("published_ts"),
                 "age_hours": art.get("age_hours"),
-                "reasoning": art.get("reasoning"),
+                "reasoning": r_txt,
                 "sentiment_score": art.get("score"),
                 "direction": art.get("direction"),
                 "is_spillover": art.get("is_spillover", False),
@@ -1475,18 +1848,22 @@ def get_portfolio_advice(current_user: Optional[dict] = Depends(get_optional_cur
             "recent_articles": articles_formatted
         })
 
-    # 8. Formulate Unified Prompt Context with Live Snapshot Timestamp
+    online_news_compact = {k: v[:3] for k, v in online_news.items() if v}
+
     snapshot_time = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
     prompt_context = {
         "pipeline_snapshot_timestamp": snapshot_time,
         "portfolio_holdings": enriched_portfolio,
         "portfolio_sentiment_and_catalysts": portfolio_sentiment_detail,
-        "macro_regime_and_indicators": macro_trends,
+        "macro_regime_and_indicators": {
+            k: {"value": round(v["value"], 2), "change_pct": round(v["change_pct"], 2)}
+            for k, v in macro_trends.items()
+        },
         "live_war_rig_convergence_signals": war_rig_signals,
         "top_sentiment_and_catalyst_picks": formatted_picks,
-        "online_realtime_news": online_news
+        "online_realtime_news": online_news_compact
     }
-    
+
     system_prompt = (
         "You are MIMIR's Chief Investment Officer and Lead Quantitative Strategist for the War Rig Alpha Transmission Engine. "
         "Your task is to conduct an uncompromising, institutional-grade portfolio diagnostic and strategic briefing. "
@@ -1499,16 +1876,16 @@ def get_portfolio_advice(current_user: Optional[dict] = Depends(get_optional_cur
         "STRICT GROUNDING DIRECTIVE: Rely EXCLUSIVELY on the explicit metrics, execution bounds, news reasonings, and indicators "
         "provided in the CONTEXT DATA JSON. Do NOT invent, hallucinate, or assume metrics. If an indicator is missing, mark it 'N/A'."
     )
-    
-    user_prompt = f"""
-You are provided with the following real-time and historical context from the MIMIR War Rig Pipeline:
+
+    user_prompt = f"""You are provided with the following real-time and historical context from the MIMIR War Rig Pipeline:
 ---
 CONTEXT DATA:
-{json.dumps(prompt_context, indent=2)}
+{json.dumps(prompt_context, separators=(",", ":"))}
 ---
 
 Generate a comprehensive strategic briefing for the user's portfolio. The output MUST be raw HTML fragments (do not wrap in ```html or other markdown blocks; do NOT include <style>, <script>, <html>, <head>, or <body> tags; just start with the HTML elements directly).
 Use Tailwind CSS classes to style the output so it looks premium, sleek, and matches a high-end terminal dashboard (dark theme, using the application's palette of dark slate, emerald, cyan, amber, gold, and red/coral).
+Keep the HTML compact and streamlined (no extra blank lines, indentation spaces, or redundant wrapper divs; keep prose razor-sharp).
 
 STRICT HTML & STYLING DIRECTIVES:
 - Do NOT include <style> blocks, CSS definitions, or custom CSS rules under any circumstances.
@@ -1572,7 +1949,7 @@ For each position's table row:
   * <span class="bg-amber-500/10 text-amber-400 border border-amber-500/30 px-2 py-0.5 rounded text-[11px] font-bold font-mono">HOLD RUNNER</span>
   * <span class="bg-orange-500/10 text-orange-400 border border-orange-500/30 px-2 py-0.5 rounded text-[11px] font-bold font-mono">TRIM PROFIT</span>
   * <span class="bg-red-500/10 text-red-400 border border-red-500/30 px-2 py-0.5 rounded text-[11px] font-bold font-mono">EXIT INVALIDATED</span>
-- Institutional Rationale: A sharp 1-2 sentence institutional synthesis explicitly combining Technicals + Fundamentals + News Catalyst + Sector Phase.
+- Institutional Rationale: A sharp 1-sentence institutional synthesis explicitly combining Technicals + Fundamentals + News Catalyst + Sector Phase.
 
 2. <div class="mb-8">
      <div class="flex items-center justify-between border-b border-[#1A2A30] pb-2 mb-4">
@@ -1653,43 +2030,151 @@ For each position's table row:
      </div>
    </div>
 
-Do NOT include any generic concluding remarks, disclaimers, or conversational filler. Start directly with the first section's HTML wrapper.
-"""
+Do NOT include any generic concluding remarks, disclaimers, or conversational filler. Start directly with the first section's HTML wrapper."""
 
-    # Call LLM via centralized completion router
-    try:
-        messages = [
+    return {
+        "empty": False,
+        "holdings_hash": holdings_hash,
+        "messages": [
             {"role": "system", "content": system_prompt},
             {"role": "user", "content": user_prompt}
         ]
-        content = send_chat_completion(
-            messages=messages,
-            temperature=0.3,
-            timeout=75
-        )
-        
-        # Clean markdown code block wraps and sanitize HTML content
-        content = content.strip()
-        if content.startswith("```"):
-            content = re.sub(r'^```[a-zA-Z]*\s*', '', content)
-        if content.endswith("```"):
-            content = re.sub(r'\s*```$', '', content)
-            
-        # Strip any <style>...</style>, <script>...</script>, and global wrapper tags to prevent document style leaks
-        content = re.sub(r'<style[^>]*>[\s\S]*?</style>', '', content, flags=re.IGNORECASE)
-        content = re.sub(r'<script[^>]*>[\s\S]*?</script>', '', content, flags=re.IGNORECASE)
-        content = re.sub(r'<head[^>]*>[\s\S]*?</head>', '', content, flags=re.IGNORECASE)
-        content = re.sub(r'<!DOCTYPE[^>]*>', '', content, flags=re.IGNORECASE)
-        content = re.sub(r'</?(?:html|head|body)[^>]*>', '', content, flags=re.IGNORECASE)
-        content = re.sub(r'<link[^>]*rel=["\']stylesheet["\'][^>]*>', '', content, flags=re.IGNORECASE)
+    }
+
+
+@router.get("/portfolio/advice")
+def get_portfolio_advice(
+    use_cache: bool = Query(False),
+    current_user: Optional[dict] = Depends(get_optional_current_user)
+):
+    user_id = current_user["id"] if current_user else 1
+    should_use_cache = isinstance(use_cache, bool) and use_cache
+
+    if should_use_cache:
+        holdings_list, h_hash = _compute_portfolio_holdings_and_hash(user_id)
+        if not holdings_list:
+            return {
+                "advice": "<div class='p-6 text-center text-[#8BA4A8] font-mono'>Add active transactions to your portfolio to activate the War Rig AI Sentinel strategic diagnostic!</div>"
+            }
+        cached = _get_cached_advice(user_id, h_hash)
+        if cached:
+            return cached
+
+    ctx = _build_portfolio_advice_context(user_id)
+    if ctx["empty"]:
+        return {"advice": ctx["empty_html"]}
+
+    try:
+        llm_kwargs: Dict[str, Any] = {
+            "messages": ctx["messages"],
+            "temperature": 0.3,
+            "timeout": 120
+        }
+        try:
+            sig = inspect.signature(send_chat_completion)
+            has_varkw = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values())
+            if "disable_thinking" in sig.parameters or has_varkw:
+                llm_kwargs["disable_thinking"] = True
+            if "max_tokens" in sig.parameters or has_varkw:
+                llm_kwargs["max_tokens"] = 8192
+        except (TypeError, ValueError):
+            pass
+
+        raw_content = send_chat_completion(**llm_kwargs)
+        content = _sanitize_advice_html(raw_content)
+        generated_at = datetime.now(timezone.utc).isoformat()
+        _save_cached_advice(user_id, ctx["holdings_hash"], content, generated_at)
         return {
             "advice": content,
-            "generated_at": datetime.now(timezone.utc).isoformat()
+            "generated_at": generated_at
         }
     except Exception as e:
         return {
             "advice": f"<p class='text-[#FF5252] font-mono text-xs'>Error generating War Rig AI advice: {str(e)}. Please try again later.</p>"
         }
+
+
+@router.get("/portfolio/advice/stream")
+async def stream_portfolio_advice(
+    force: bool = Query(False),
+    current_user: Optional[dict] = Depends(get_optional_current_user)
+):
+    user_id = current_user["id"] if current_user else 1
+    force_refresh = isinstance(force, bool) and force
+
+    async def event_generator():
+        try:
+            yield f"data: {json.dumps({'type': 'status', 'message': 'Checking portfolio state & cache...'})}\n\n"
+            holdings_list, h_hash = await asyncio.to_thread(_compute_portfolio_holdings_and_hash, user_id)
+
+            if not holdings_list:
+                empty_html = "<div class='p-6 text-center text-[#8BA4A8] font-mono'>Add active transactions to your portfolio to activate the War Rig AI Sentinel strategic diagnostic!</div>"
+                yield f"data: {json.dumps({'type': 'done', 'advice': empty_html, 'generated_at': datetime.now(timezone.utc).isoformat(), 'cached': False})}\n\n"
+                return
+
+            if not force_refresh:
+                cached = await asyncio.to_thread(_get_cached_advice, user_id, h_hash)
+                if cached:
+                    yield f"data: {json.dumps({'type': 'done', 'advice': cached['advice'], 'generated_at': cached['generated_at'], 'cached': True})}\n\n"
+                    return
+
+            yield f"data: {json.dumps({'type': 'status', 'message': 'Synthesizing War Rig 3-cylinder telemetry & Nitrous strikes...'})}\n\n"
+            ctx = await asyncio.to_thread(_build_portfolio_advice_context, user_id)
+            if ctx["empty"]:
+                yield f"data: {json.dumps({'type': 'done', 'advice': ctx['empty_html'], 'generated_at': datetime.now(timezone.utc).isoformat(), 'cached': False})}\n\n"
+                return
+
+            yield f"data: {json.dumps({'type': 'status', 'message': 'Streaming War Rig AI Sentinel briefing...'})}\n\n"
+
+            q: queue.Queue = queue.Queue()
+            messages = ctx["messages"]
+
+            def _stream_worker():
+                try:
+                    for piece in stream_chat_completion(
+                        messages=messages,
+                        temperature=0.3,
+                        timeout=120,
+                        disable_thinking=True,
+                        max_tokens=8192
+                    ):
+                        q.put(("chunk", piece))
+                    q.put(("eof", None))
+                except Exception as exc:
+                    q.put(("error", str(exc)))
+
+            threading.Thread(target=_stream_worker, daemon=True).start()
+
+            chunks: List[str] = []
+            while True:
+                try:
+                    kind, val = q.get_nowait()
+                except queue.Empty:
+                    await asyncio.sleep(0.02)
+                    continue
+
+                if kind == "chunk":
+                    chunks.append(val)
+                    yield f"data: {json.dumps({'type': 'chunk', 'text': val})}\n\n"
+                elif kind == "eof":
+                    break
+                elif kind == "error":
+                    raise RuntimeError(val)
+
+            clean_advice = _sanitize_advice_html("".join(chunks))
+            generated_at = datetime.now(timezone.utc).isoformat()
+            await asyncio.to_thread(_save_cached_advice, user_id, ctx["holdings_hash"], clean_advice, generated_at)
+            yield f"data: {json.dumps({'type': 'done', 'advice': clean_advice, 'generated_at': generated_at, 'cached': False})}\n\n"
+
+        except Exception as e:
+            err_html = f"<p class='text-[#FF5252] font-mono text-xs'>Error generating War Rig AI advice: {str(e)}. Please try again later.</p>"
+            yield f"data: {json.dumps({'type': 'error', 'advice': err_html, 'message': str(e)})}\n\n"
+
+    return StreamingResponse(
+        event_generator(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"}
+    )
 
 
 @router.get("/portfolio/history")

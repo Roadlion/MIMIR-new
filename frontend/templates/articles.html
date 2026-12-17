@@ -354,7 +354,8 @@
             tickers.forEach(asset => {
                 const opt = document.createElement('option');
                 opt.value = asset.ticker;
-                opt.textContent = `${asset.ticker} - ${asset.name}`;
+                const labelName = asset.name || asset.asset_name || '';
+                opt.textContent = asset.ticker ? (labelName ? `${asset.ticker} - ${labelName}` : asset.ticker) : labelName;
                 dropdown.appendChild(opt);
             });
             

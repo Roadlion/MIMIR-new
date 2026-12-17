@@ -22,6 +22,8 @@ target (3.0x ATR), and holding window to solve for institutional options leverag
 """
 
 import math
+import time
+import threading
 import logging
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
@@ -30,7 +32,7 @@ from typing import Dict, List, Optional, Any, Tuple, Literal
 import numpy as np
 import pandas as pd
 
-from .options_data import get_options_service, OptionsChain, OptionContract
+from .options_data import get_options_service, OptionsChain, OptionContract, OptionsDataService
 from .options_pricing import (
     calculate_greeks,
     black_scholes_price,
@@ -81,10 +83,41 @@ class NitrousBridgeInput:
         cat_type = str(signal.get("catalyst_type", "WAR_RIG_CONVERGENCE"))
         thesis = str(signal.get("investment_thesis", ""))
 
-        # Check for earnings date in details if available
+        # Check for earnings date in signal or nested cylinder details
         earn_date = None
         days_until = None
         eval_d = None
+        raw_earn = signal.get("earnings_date") or (
+            signal.get("cylinder_details", {})
+            .get("c2", {})
+            .get("pre_earnings", {})
+            .get("earnings_date")
+        )
+        if raw_earn:
+            if isinstance(raw_earn, date) and not isinstance(raw_earn, datetime):
+                earn_date = raw_earn
+            elif isinstance(raw_earn, datetime):
+                earn_date = raw_earn.date()
+            else:
+                try:
+                    earn_date = datetime.strptime(str(raw_earn)[:10], "%Y-%m-%d").date()
+                except Exception:
+                    pass
+
+        raw_days = signal.get("days_until_earnings")
+        if raw_days is None:
+            raw_days = (
+                signal.get("cylinder_details", {})
+                .get("c2", {})
+                .get("pre_earnings", {})
+                .get("days_until")
+            )
+        if raw_days is not None:
+            try:
+                days_until = int(raw_days)
+            except Exception:
+                pass
+
         if "evaluation_date" in signal and signal["evaluation_date"]:
             try:
                 eval_d = datetime.strptime(str(signal["evaluation_date"])[:10], "%Y-%m-%d").date()
@@ -180,6 +213,8 @@ class WarRigNitrousBridge:
 
     def __init__(self, options_service=None):
         self.options_service = options_service or get_options_service()
+        self._iv_rank_cache: Dict[Tuple[str, float], Tuple[float, float]] = {}
+        self._iv_lock = threading.Lock()
 
     def _create_synthetic_chain(self, ticker: str, spot_price: float, avg_iv: float = 0.35) -> OptionsChain:
         """
@@ -246,9 +281,23 @@ class WarRigNitrousBridge:
             fetched_at=datetime.now(timezone.utc)
         )
 
-    def _get_chain(self, ticker: str, spot_price: Optional[float] = None) -> Optional[OptionsChain]:
+    def _get_chain(
+        self,
+        ticker: str,
+        spot_price: Optional[float] = None,
+        target_days_list: Optional[List[int]] = None,
+        earnings_date: Optional[date] = None
+    ) -> Optional[OptionsChain]:
         try:
-            chain = self.options_service.fetch_chain(ticker)
+            if target_days_list and isinstance(self.options_service, OptionsDataService):
+                chain = self.options_service.fetch_targeted_chain(
+                    ticker,
+                    target_days_list=target_days_list,
+                    earnings_date=earnings_date,
+                    underlying_price=spot_price
+                )
+            else:
+                chain = self.options_service.fetch_chain(ticker)
             if chain and getattr(chain, "expirations", []):
                 return chain
         except Exception as e:
@@ -308,6 +357,18 @@ class WarRigNitrousBridge:
         if current_iv <= 0.001:
             current_iv = 0.35
 
+        cache_key = (ticker.strip().upper(), round(float(current_iv), 2))
+        now_ts = time.time()
+        with self._iv_lock:
+            cached = self._iv_rank_cache.get(cache_key)
+            if cached and (now_ts - cached[1] < 300.0):
+                return cached[0]
+
+        def _store_and_return(val: float) -> float:
+            with self._iv_lock:
+                self._iv_rank_cache[cache_key] = (val, time.time())
+            return val
+
         # Query database for 1-year historical prices to get HV bounds
         conn = None
         try:
@@ -337,7 +398,7 @@ class WarRigNitrousBridge:
                         if hv_max > hv_min:
                             # Project IV Rank using realized volatility corridor
                             rank = ((current_iv - hv_min) / (hv_max - hv_min)) * 100.0
-                            return float(np.clip(rank, 5.0, 95.0))
+                            return _store_and_return(float(np.clip(rank, 5.0, 95.0)))
         except Exception as e:
             logger.debug(f"[NITROUS] IV Rank calculation fallback for {ticker}: {e}")
         finally:
@@ -346,7 +407,7 @@ class WarRigNitrousBridge:
 
         # Fallback heuristic based on typical equity volatility distribution
         approx_rank = (current_iv - 0.20) / (0.80 - 0.20) * 100.0
-        return float(np.clip(approx_rank, 10.0, 90.0))
+        return _store_and_return(float(np.clip(approx_rank, 10.0, 90.0)))
 
     def solve_mode_a_bull_call_spread(
         self,
@@ -821,7 +882,14 @@ class WarRigNitrousBridge:
         both Nitro Mode A and Nitro Mode B ready-to-execute configurations with exact strike prices.
         """
         inp = NitrousBridgeInput.from_signal_dict(signal_payload)
-        chain = self._get_chain(inp.ticker, spot_price=inp.trigger_price)
+        holding_a = max(7, inp.days_until_earnings + 3) if (inp.days_until_earnings and inp.days_until_earnings > 0) else 28
+        holding_b = max(7, inp.days_until_earnings + 2) if (inp.days_until_earnings and inp.days_until_earnings > 0) else 21
+        chain = self._get_chain(
+            inp.ticker,
+            spot_price=inp.trigger_price,
+            target_days_list=[holding_a, holding_b],
+            earnings_date=inp.earnings_date
+        )
 
         result_a = None
         result_b = None
@@ -1129,3 +1197,257 @@ def get_nitrous_bridge() -> WarRigNitrousBridge:
     if _nitrous_bridge is None:
         _nitrous_bridge = WarRigNitrousBridge()
     return _nitrous_bridge
+
+
+import json
+
+def execute_paper_options_order(
+    nitrous_dict: Dict[str, Any],
+    underlying_price: float,
+    contracts: int = 1,
+    conn = None
+) -> Dict[str, Any]:
+    """
+    P2 Track 6: Executes and logs a paper options position from Nitrous Bridge directive
+    into yggdrasil.mimir_options_positions.
+    """
+    close_conn = False
+    if conn is None:
+        conn = get_db_connection()
+        close_conn = True
+
+    cur = conn.cursor()
+    try:
+        ticker = str(nitrous_dict.get("ticker", "")).strip().upper()
+        strategy = str(
+            nitrous_dict.get("recommended_strategy")
+            or nitrous_dict.get("mode")
+            or nitrous_dict.get("strategy_name")
+            or "BULL_CALL_SPREAD"
+        )
+        exp_date_str = str(nitrous_dict.get("expiration_date") or nitrous_dict.get("expiration") or "")
+        dte = int(nitrous_dict.get("dte", 21))
+        legs = nitrous_dict.get("legs", [])
+        net_amount = float(nitrous_dict.get("net_amount", nitrous_dict.get("net_debit_or_credit", 0.0)))
+        max_profit = float(nitrous_dict.get("max_profit", 0.0))
+        max_loss = float(nitrous_dict.get("max_loss", 0.0))
+        breakeven = float(nitrous_dict.get("breakeven", 0.0))
+
+        # Generate unique ticket ID
+        ts_str = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
+        ticket_id = f"OPT_{ticker}_{strategy[:8]}_{ts_str}"
+
+        exp_dt = datetime.strptime(exp_date_str, "%Y-%m-%d").date() if exp_date_str else (datetime.now(timezone.utc) + timedelta(days=dte)).date()
+
+        cur.execute(f"""
+            INSERT INTO {settings.mimir_schema}.mimir_options_positions (
+                ticket_id, ticker, strategy_type, underlying_entry_price,
+                net_premium, contracts_count, expiration_date, dte_at_open,
+                legs, max_profit, max_loss, breakeven, status,
+                current_spread_value, unrealized_pnl, realized_pnl, opened_at
+            ) VALUES (
+                %s, %s, %s, %s,
+                %s, %s, %s, %s,
+                %s, %s, %s, %s, 'OPEN',
+                %s, 0.0, 0.0, NOW()
+            ) RETURNING position_id
+        """, (
+            ticket_id, ticker, strategy, underlying_price,
+            net_amount, contracts, exp_dt, dte,
+            json.dumps(legs), max_profit, max_loss, breakeven,
+            net_amount
+        ))
+        row = cur.fetchone()
+        pos_id = row[0] if row else None
+        conn.commit()
+
+        logging.info(f"[NITROUS_OPTIONS] Executed paper options position {ticket_id} for {ticker}: {strategy} (Net: ${net_amount:.2f}, Max Profit: ${max_profit:.2f})")
+        return {
+            "success": True,
+            "position_id": pos_id,
+            "ticket_id": ticket_id,
+            "ticker": ticker,
+            "strategy": strategy,
+            "contracts": contracts,
+            "net_premium": net_amount,
+            "max_profit": max_profit,
+            "max_loss": max_loss,
+            "breakeven": breakeven
+        }
+    except Exception as e:
+        conn.rollback()
+        logging.error(f"[NITROUS_OPTIONS] Error executing paper options order: {e}")
+        return {"success": False, "error": str(e)}
+    finally:
+        cur.close()
+        if close_conn:
+            conn.close()
+
+
+def revalue_open_options_positions(conn = None) -> Dict[str, Any]:
+    """
+    P2 Track 6: Mark-to-market revaluation of open paper options positions.
+    Monitors 50% max-profit take-profit targets, underlying stop-loss breaches,
+    and approaching expiration pins.
+    """
+    close_conn = False
+    if conn is None:
+        conn = get_db_connection()
+        close_conn = True
+
+    cur = conn.cursor()
+    summary = {"monitored": 0, "closed_tp": 0, "closed_sl": 0, "closed_expired": 0}
+    try:
+        cur.execute(f"""
+            SELECT position_id, ticket_id, ticker, strategy_type,
+                   underlying_entry_price, net_premium, contracts_count,
+                   expiration_date, legs, max_profit, max_loss, breakeven
+            FROM {settings.mimir_schema}.mimir_options_positions
+            WHERE status = 'OPEN'
+        """)
+        open_positions = cur.fetchall()
+        summary["monitored"] = len(open_positions)
+
+        for pos in open_positions:
+            pos_id, ticket_id, ticker, strategy, entry_price, net_prem, num_contracts, exp_date, raw_legs, max_prof, max_l, be = pos
+            entry_price = float(entry_price)
+            net_prem = float(net_prem)
+            num_contracts = int(num_contracts)
+            max_prof = float(max_prof or 0.0)
+            max_l = float(max_l or 0.0)
+
+            # 1. Fetch current underlying price
+            cur.execute(f"""
+                SELECT close FROM {settings.mimir_schema}.v_mimir_daily_ohlcv
+                WHERE ticker = %s ORDER BY date DESC LIMIT 1
+            """, (ticker,))
+            price_row = cur.fetchone()
+            curr_underlying = float(price_row[0]) if price_row and price_row[0] is not None else entry_price
+
+            # 2. DTE calculation
+            today = datetime.now(timezone.utc).date()
+            if hasattr(exp_date, "date"):
+                exp_date_val = exp_date.date()
+            elif isinstance(exp_date, str):
+                exp_date_val = datetime.strptime(exp_date[:10], "%Y-%m-%d").date()
+            else:
+                exp_date_val = exp_date
+            curr_dte = max(0, (exp_date_val - today).days)
+
+            # 3. Mark-to-Market Valuation of spread
+            legs_list = raw_legs if isinstance(raw_legs, list) else json.loads(raw_legs)
+            current_spread_val = abs(net_prem)
+            strat_upper = str(strategy).upper()
+            is_credit_strat = any(tag in strat_upper for tag in ("CREDIT", "IV_CRUSH", "BULL_PUT"))
+
+            def _is_buy_leg(leg: Dict[str, Any]) -> bool:
+                act = str(leg.get("action") or leg.get("direction") or "").upper()
+                return "BUY" in act or act == "LONG"
+
+            def _is_sell_leg(leg: Dict[str, Any]) -> bool:
+                act = str(leg.get("action") or leg.get("direction") or "").upper()
+                return "SELL" in act or act == "SHORT"
+
+            long_leg = next((l for l in legs_list if _is_buy_leg(l)), None)
+            short_leg = next((l for l in legs_list if _is_sell_leg(l)), None)
+            abs_net = abs(net_prem)
+
+            if "BULL_CALL" in strat_upper and len(legs_list) >= 2 and long_leg and short_leg:
+                k_long = float(long_leg.get("strike", entry_price))
+                k_short = float(short_leg.get("strike", entry_price * 1.1))
+                spread_width = max(0.01, k_short - k_long)
+                intrinsic = max(0.0, min(spread_width, curr_underlying - k_long))
+                expected_linear = abs_net + (intrinsic - abs_net) * (1.0 - (curr_dte / 25.0) ** 0.5) if curr_dte < 25 else abs_net + (curr_underlying - entry_price) * 0.35
+                current_spread_val = max(0.0, min(spread_width, expected_linear))
+            elif is_credit_strat and len(legs_list) >= 2 and long_leg and short_leg:
+                k_long = float(long_leg.get("strike", entry_price * 0.9))
+                k_short = float(short_leg.get("strike", entry_price * 0.95))
+                spread_width = max(0.01, k_short - k_long)
+                intrinsic_loss = max(0.0, min(spread_width, k_short - curr_underlying))
+                decay_factor = min(1.0, (curr_dte / 25.0) ** 0.5) if curr_dte < 25 else 1.0
+                time_val = max(0.0, abs_net - max(0.0, min(spread_width, k_short - entry_price))) * decay_factor
+                current_spread_val = max(0.0, min(spread_width, intrinsic_loss + time_val))
+            elif "PROTECTIVE_PUT" in strat_upper and long_leg:
+                k_long = float(long_leg.get("strike", entry_price * 0.95))
+                intrinsic = max(0.0, k_long - curr_underlying)
+                time_val = abs_net * min(1.0, (curr_dte / 25.0) ** 0.5) * 0.85
+                current_spread_val = max(0.0, intrinsic + time_val)
+            elif long_leg:
+                # Single long call / gamma straddle legs
+                total_val = 0.0
+                for leg in legs_list:
+                    k_leg = float(leg.get("strike", entry_price))
+                    ctype = str(leg.get("contract_type", "call")).lower()
+                    intr = max(0.0, curr_underlying - k_leg) if "call" in ctype else max(0.0, k_leg - curr_underlying)
+                    leg_prem = float(leg.get("premium", abs_net / max(1, len(legs_list))))
+                    t_val = leg_prem * min(1.0, (curr_dte / 25.0) ** 0.5) * 0.85
+                    total_val += intr + t_val
+                current_spread_val = max(0.0, total_val)
+
+            if is_credit_strat:
+                # Profit when cost to close (current_spread_val) falls below credit received (abs_net)
+                unrealized_pnl = (abs_net - current_spread_val) * 100.0 * num_contracts
+            else:
+                unrealized_pnl = (current_spread_val - abs_net) * 100.0 * num_contracts
+
+            # 4. Profit Target Check (Standard 50% Max Profit Target)
+            if max_prof > 0 and unrealized_pnl >= (0.50 * max_prof):
+                cur.execute(f"""
+                    UPDATE {settings.mimir_schema}.mimir_options_positions
+                    SET status = 'CLOSED_TP_50_PCT',
+                        current_spread_value = %s,
+                        unrealized_pnl = 0.0,
+                        realized_pnl = %s,
+                        closed_at = NOW(),
+                        close_reason = 'Captured 50%% max profit target'
+                    WHERE position_id = %s
+                """, (current_spread_val, unrealized_pnl, pos_id))
+                summary["closed_tp"] += 1
+                logging.info(f"[NITROUS_OPTIONS] Position {ticket_id} closed at 50% max profit: +${unrealized_pnl:.2f}")
+
+            # 5. Stop Loss Check (Do NOT stop out protective put hedges when underlying drops)
+            elif ("PROTECTIVE_PUT" not in strat_upper) and curr_underlying < (entry_price * 0.95):
+                cur.execute(f"""
+                    UPDATE {settings.mimir_schema}.mimir_options_positions
+                    SET status = 'CLOSED_SL_UNDERLYING',
+                        current_spread_value = %s,
+                        unrealized_pnl = 0.0,
+                        realized_pnl = %s,
+                        closed_at = NOW(),
+                        close_reason = 'Underlying breached stop loss threshold'
+                    WHERE position_id = %s
+                """, (current_spread_val, unrealized_pnl, pos_id))
+                summary["closed_sl"] += 1
+                logging.info(f"[NITROUS_OPTIONS] Position {ticket_id} closed on underlying stop breach: ${unrealized_pnl:.2f}")
+
+            # 6. Expiration Check (DTE <= 1)
+            elif curr_dte <= 1:
+                cur.execute(f"""
+                    UPDATE {settings.mimir_schema}.mimir_options_positions
+                    SET status = 'EXPIRED_CLOSED',
+                        current_spread_value = %s,
+                        unrealized_pnl = 0.0,
+                        realized_pnl = %s,
+                        closed_at = NOW(),
+                        close_reason = 'Expiration close to prevent pin risk'
+                    WHERE position_id = %s
+                """, (current_spread_val, unrealized_pnl, pos_id))
+                summary["closed_expired"] += 1
+            else:
+                cur.execute(f"""
+                    UPDATE {settings.mimir_schema}.mimir_options_positions
+                    SET current_spread_value = %s,
+                        unrealized_pnl = %s
+                    WHERE position_id = %s
+                """, (current_spread_val, unrealized_pnl, pos_id))
+
+        conn.commit()
+    except Exception as e:
+        conn.rollback()
+        logging.error(f"[NITROUS_OPTIONS] Error revaluing options positions: {e}")
+    finally:
+        cur.close()
+        if close_conn:
+            conn.close()
+
+    return summary

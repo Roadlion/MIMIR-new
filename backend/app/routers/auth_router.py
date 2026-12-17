@@ -3,6 +3,7 @@ from fastapi import APIRouter, HTTPException, Depends, Response, Request
 from pydantic import BaseModel
 from typing import Optional, List
 from datetime import datetime, date
+import psycopg2
 
 from ..database import get_db_connection_dict
 from ..config import get_settings
@@ -55,16 +56,20 @@ def login(payload: LoginRequest, response: Response):
             raise HTTPException(status_code=401, detail="Invalid username or password")
     except HTTPException:
         raise
-    except Exception:
-        # Standalone / Offline DB fallback so any PC can sign in without a running PostgreSQL server
-        if not clean_user or not payload.password:
-            raise HTTPException(status_code=401, detail="Username and password required")
+    except psycopg2.OperationalError:
+        # Standalone / Offline DB fallback ONLY when DB is unreachable in standalone/dev mode with admin_key
+        if settings.mode.lower() not in ("standalone", "offline", "dev"):
+            raise HTTPException(status_code=503, detail="Authentication database unavailable")
+        if clean_user != "admin" or payload.password != settings.admin_key:
+            raise HTTPException(status_code=401, detail="Invalid username or password")
         user = {
             "id": 1,
-            "username": clean_user,
+            "username": "admin",
             "role": "admin",
             "daily_token_quota": 9999,
         }
+    except Exception:
+        raise HTTPException(status_code=503, detail="Authentication service error")
 
     token = create_access_token({
         "user_id": user["id"],

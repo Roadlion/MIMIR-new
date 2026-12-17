@@ -8,6 +8,7 @@ const Casino = (() => {
     let chainCache = {};
     let scannerData = [];
     let currentUnderlyingPrice = 0;
+    let lastStrategyMeta = { maxLoss: null, pop: null, ivRank: null };
 
     // Helper functions
     const debounce = (fn, ms) => {
@@ -728,7 +729,14 @@ const Casino = (() => {
         if (maxProfEl) maxProfEl.innerText = maxProfit !== null ? formatCurrency(maxProfit) : 'Unlimited';
         if (maxLossEl) maxLossEl.innerText = maxLoss !== null ? formatCurrency(maxLoss) : 'Unlimited';
         if (breakEl) breakEl.innerText = breakevens.length > 0 ? breakevens.map(b => `$${b.toFixed(2)}`).join(', ') : 'None';
-        if (popEl) popEl.innerText = '64.5%';
+
+        const popNum = (payoffData.probability_of_profit !== undefined && payoffData.probability_of_profit !== null)
+            ? Number(payoffData.probability_of_profit)
+            : (lastStrategyMeta.pop !== null ? Number(lastStrategyMeta.pop) : null);
+        if (popEl) popEl.innerText = (popNum !== null && !isNaN(popNum)) ? `${(popNum * 100).toFixed(1)}%` : '—';
+
+        lastStrategyMeta.maxLoss = maxLoss;
+        if (popNum !== null && !isNaN(popNum)) lastStrategyMeta.pop = popNum;
 
         // Risk dashboard mirror values
         const rProf = document.getElementById('riskMaxProfit');
@@ -738,18 +746,33 @@ const Casino = (() => {
         if (rProf) rProf.innerText = maxProfit !== null ? formatCurrency(maxProfit) : 'Unlimited';
         if (rLoss) rLoss.innerText = maxLoss !== null ? formatCurrency(maxLoss) : 'Unlimited';
         if (rBreak) rBreak.innerText = breakevens.length > 0 ? breakevens.map(b => `$${b.toFixed(2)}`).join(', ') : 'None';
-        if (rRatio) rRatio.innerText = maxProfit && maxLoss ? (Math.abs(maxProfit / maxLoss)).toFixed(2) : '1.50';
+        if (rRatio) rRatio.innerText = (maxProfit && maxLoss) ? (Math.abs(maxProfit / maxLoss)).toFixed(2) : '—';
 
-        // House edge & IV Rank meters
+        // House edge & IV Rank meters computed from strategy metrics
         const edgeMarker = document.getElementById('houseEdgeMarker');
         const edgeVal = document.getElementById('houseEdgeValue');
-        if (edgeMarker) edgeMarker.style.left = '65%';
-        if (edgeVal) edgeVal.innerText = '+$142.50 (+EV)';
+        if (popNum !== null && maxProfit !== null && maxLoss !== null) {
+            const evVal = (popNum * Number(maxProfit)) - ((1 - popNum) * Math.abs(Number(maxLoss)));
+            const pct = Math.max(5, Math.min(95, Math.round(50 + (evVal / Math.max(1, Math.abs(Number(maxLoss)))) * 25)));
+            if (edgeMarker) edgeMarker.style.left = `${pct}%`;
+            if (edgeVal) edgeVal.innerText = `${evVal >= 0 ? '+' : ''}${formatCurrency(evVal)} (${evVal >= 0 ? '+EV' : '-EV'})`;
+        } else {
+            if (edgeMarker) edgeMarker.style.left = '50%';
+            if (edgeVal) edgeVal.innerText = '—';
+        }
 
         const ivFill = document.getElementById('ivRankFill');
         const ivVal = document.getElementById('ivRankValue');
-        if (ivFill) ivFill.style.width = '42%';
-        if (ivVal) ivVal.innerText = '42.0 (Normal)';
+        const ivr = lastStrategyMeta.ivRank;
+        if (ivr !== null && ivr !== undefined && !isNaN(Number(ivr))) {
+            const ivrNum = Math.max(0, Math.min(100, Number(ivr)));
+            const ivrTag = ivrNum >= 70 ? 'High' : (ivrNum <= 30 ? 'Low' : 'Normal');
+            if (ivFill) ivFill.style.width = `${ivrNum}%`;
+            if (ivVal) ivVal.innerText = `${ivrNum.toFixed(1)} (${ivrTag})`;
+        } else {
+            if (ivFill) ivFill.style.width = '0%';
+            if (ivVal) ivVal.innerText = '—';
+        }
 
         // Chart datasets
         const datasets = dates.map((d, i) => {
@@ -821,11 +844,11 @@ const Casino = (() => {
         const vega = document.getElementById('greekVega');
         const rho = document.getElementById('greekRho');
 
-        if (delta) animateValue(delta, 0, greeks.delta || 0.45);
-        if (gamma) animateValue(gamma, 0, greeks.gamma || 0.08);
-        if (theta) animateValue(theta, 0, greeks.theta || -0.12);
-        if (vega) animateValue(vega, 0, greeks.vega || 0.25);
-        if (rho) animateValue(rho, 0, greeks.rho || 0.03);
+        if (delta) animateValue(delta, 0, greeks.delta ?? 0);
+        if (gamma) animateValue(gamma, 0, greeks.gamma ?? 0);
+        if (theta) animateValue(theta, 0, greeks.theta ?? 0);
+        if (vega) animateValue(vega, 0, greeks.vega ?? 0);
+        if (rho) animateValue(rho, 0, greeks.rho ?? 0);
     };
 
     const updatePositionSizer = () => {
@@ -842,12 +865,13 @@ const Casino = (() => {
 
         const maxDollarRisk = account * (riskPct / 100);
 
-        // Estimate loss per contract
-        const estimatedLossPerContract = 350;
-        const contracts = Math.max(1, Math.floor(maxDollarRisk / estimatedLossPerContract));
+        const realLoss = (lastStrategyMeta.maxLoss !== null && lastStrategyMeta.maxLoss !== undefined && Math.abs(Number(lastStrategyMeta.maxLoss)) > 0)
+            ? Math.abs(Number(lastStrategyMeta.maxLoss))
+            : 350;
+        const contracts = Math.max(1, Math.floor(maxDollarRisk / realLoss));
 
         optEl.innerText = `${contracts} Contracts`;
-        if (sizerLoss) sizerLoss.innerText = formatCurrency(contracts * estimatedLossPerContract);
+        if (sizerLoss) sizerLoss.innerText = formatCurrency(contracts * realLoss);
         if (sizerRisk) sizerRisk.innerText = formatCurrency(maxDollarRisk);
     };
 
@@ -870,8 +894,8 @@ const Casino = (() => {
                 const perf = await perfRes.json();
                 const totEl = document.getElementById('perfTotalPnl');
                 const winEl = document.getElementById('perfWinRate');
-                if (totEl) animateValue(totEl, 0, perf.total_pnl || 0, 1000, '$');
-                if (winEl) animateValue(winEl, 0, (perf.win_rate || 0.65) * 100, 1000, '', '%');
+                if (totEl) animateValue(totEl, 0, perf.total_pnl ?? 0, 1000, '$');
+                if (winEl) animateValue(winEl, 0, (perf.win_rate ?? 0) * 100, 1000, '', '%');
             }
 
             if (posRes.ok) {

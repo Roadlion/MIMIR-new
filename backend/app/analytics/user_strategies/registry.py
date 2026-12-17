@@ -34,14 +34,12 @@ from .static_strategies import (
     PairStatArbitrageStrategy,
 )
 
-# Core initial registries (redundant/underperforming BB, EMA-cross, Dual-Hedge, Bong-Scalper removed)
+# Core initial registries (inferior/legacy strategies archived under archive/strategies/)
 _BUILTIN_USER_STRATEGIES: Dict[str, Type[Strategy]] = {
     "war_rig": WarRigStrategy,
-    "volume_exhaustion_reversal": VolumeExhaustionReversalStrategy,
 }
 
 _BUILTIN_BACKTEST_STRATEGIES: Dict[str, Type[Strategy]] = {
-    "volume_exhaustion_reversal": VolumeExhaustionReversalStrategy,
     "pair_stat_arbitrage": PairStatArbitrageStrategy,
 }
 

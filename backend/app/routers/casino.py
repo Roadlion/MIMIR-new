@@ -2,7 +2,7 @@
 from fastapi import APIRouter, HTTPException, Query, Depends
 from pydantic import BaseModel, Field
 from typing import List, Optional, Dict, Any, Union
-from datetime import datetime, timezone, timedelta
+from datetime import datetime, timezone, timedelta, date
 import json
 import logging
 
@@ -304,7 +304,12 @@ def get_payoff(request: PayoffRequest):
                     "max_loss": round(date_surface.max_loss, 2) if getattr(date_surface, 'max_loss', None) is not None and date_surface.max_loss != float('inf') else None
                 }
             
-        return {"curves": curves}
+        try:
+            pop_val = round(float(probability_of_profit(strategy)), 4)
+        except Exception:
+            pop_val = None
+
+        return {"curves": curves, "probability_of_profit": pop_val}
     except Exception as e:
         logger.error(f"Error computing payoff: {e}", exc_info=True)
         raise HTTPException(status_code=400, detail=str(e))
@@ -484,7 +489,7 @@ def approve_strategy(strategy_id: int, request: ApproveRequest):
         if not strategy:
             raise HTTPException(status_code=404, detail="Strategy not found")
             
-        if strategy['status'] != 'pending':
+        if strategy['status'] not in ('pending', 'pending_nitrous'):
             raise HTTPException(status_code=400, detail=f"Strategy is not pending, current status: {strategy['status']}")
             
         qty_multiplier = request.quantity if request.quantity and request.quantity > 0 else 1
@@ -547,7 +552,7 @@ def reject_strategy(strategy_id: int):
         cursor.execute(f"""
             UPDATE {schema}.mimir_casino_strategies 
             SET status = 'rejected' 
-            WHERE id = %s AND status = 'pending'
+            WHERE id = %s AND status IN ('pending', 'pending_nitrous')
             RETURNING id
         """, (strategy_id,))
         

@@ -38,6 +38,7 @@ REQUIRED_PACKAGES = [
     ("docx", "python-docx"),
     ("feedparser", "feedparser"),
     ("edge_tts", "edge-tts"),
+    ("discord", "discord.py"),
 ]
 
 if sys.platform == "win32":
@@ -88,6 +89,13 @@ def ensure_dependencies():
 def main():
     ensure_env_file()
     ensure_dependencies()
+    try:
+        if str(PROJECT_ROOT) not in sys.path:
+            sys.path.insert(0, str(PROJECT_ROOT))
+        from backend.app.utils.ssl_setup import ensure_windows_ssl_bundle
+        ensure_windows_ssl_bundle()
+    except Exception:
+        pass
 
 
 if __name__ == "__main__":

@@ -40,12 +40,16 @@ class Settings(BaseSettings):
     gnews_api_key: str = ""
     tavily_api_key: str = ""
 
-    # Discord Notifications
+    # Discord Notifications & Interactive Bot
     discord_webhook_url: str = ""           # Universal / fallback Discord webhook URL
     discord_webhook_trades: str = ""        # Dedicated webhook for #mimir-trades (entries, ratchets, exits)
     discord_webhook_macro: str = ""         # Dedicated webhook for #mimir-macro (briefings, yield/vix shocks)
     discord_webhook_breaking: str = ""      # Dedicated webhook for #mimir-intel (breaking geopolitical & macro events)
     discord_mention_role_id: str = ""       # Optional: role ID to @mention on Tier 1 alerts
+    discord_bot_token: str = ""             # Discord Bot token for two-way Gateway commands & Oracle chat
+    discord_guild_id: str = ""              # Optional: Discord Server (Guild) ID for instant slash-command sync
+    discord_trades_channel_id: str = ""     # Optional: #mimir-trades channel ID for shorthand buy/sell/cash commands
+    discord_oracle_channel_id: str = ""     # Optional: #mimir-oracle channel ID for Oracle chat threads
     
     # Mode - map from MIMIR_MODE env var
     mode: str = Field(default="standalone", alias="MIMIR_MODE")

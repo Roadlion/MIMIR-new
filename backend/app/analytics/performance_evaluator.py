@@ -1,11 +1,13 @@
 # backend/app/analytics/performance_evaluator.py
 import os
 import sys
+import logging
 import pandas as pd
 import numpy as np
 import yfinance as yf
 from datetime import datetime, timezone, timedelta
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 # Adjust path to import backend
 PROJECT_ROOT = Path(__file__).parent.parent.parent.parent
@@ -14,6 +16,7 @@ if str(PROJECT_ROOT) not in sys.path:
 
 from backend.app.database import get_db_connection
 from backend.app.config import get_settings
+from backend.app.utils.ticker_validator import is_yfinance_compatible
 
 settings = get_settings()
 
@@ -48,26 +51,29 @@ def fetch_eval_price_db(cur, ticker: str, target_date) -> float:
 
 def fetch_eval_price_online(ticker: str, target_date) -> float:
     """Tries to download close price from yfinance as a fallback."""
+    if not is_yfinance_compatible(ticker):
+        return None
+    yf_logger = logging.getLogger("yfinance")
+    prev_level = yf_logger.level
     try:
-        start_str = target_date.strftime('%Y-%m-%d')
-        end_date = target_date + timedelta(days=4)
+        start_str = (target_date - timedelta(days=1)).strftime('%Y-%m-%d')
+        end_date = target_date + timedelta(days=5)
         end_str = end_date.strftime('%Y-%m-%d')
-        
-        print(f"[EVAL] Fetching fallback price online for {ticker} from {start_str} to {end_str}...")
+
+        yf_logger.setLevel(logging.CRITICAL)
         df = yf.download(ticker, start=start_str, end=end_str, progress=False)
-        if not df.empty:
-            # Get close price of the first available row
-            # YFinance returns a multi-index or single index depending on pandas/yf version
-            if 'Close' in df.columns:
-                close_col = df['Close']
-                # Check if it is a Series or DataFrame
-                if isinstance(close_col, pd.DataFrame):
-                    val = close_col.iloc[0, 0]
-                else:
-                    val = close_col.iloc[0]
-                return float(val)
+        if df is not None and not df.empty and 'Close' in df.columns:
+            close_col = df['Close']
+            if isinstance(close_col, pd.DataFrame):
+                series = close_col.iloc[:, 0].dropna()
+            else:
+                series = close_col.dropna()
+            if not series.empty:
+                return float(series.iloc[0])
     except Exception as e:
         print(f"[EVAL] YFinance fallback failed for {ticker}: {e}")
+    finally:
+        yf_logger.setLevel(prev_level)
     return None
 
 def evaluate_past_signals(conn=None) -> int:
@@ -105,22 +111,35 @@ def evaluate_past_signals(conn=None) -> int:
         print(f"[EVAL] Scanning {len(signals)} unevaluated trade signals...")
 
         now = datetime.now(timezone.utc)
+        now_et = now.astimezone(ZoneInfo("America/New_York"))
         evaluated_count = 0
+        online_price_cache = {}
+        unresolvable_count = 0
 
         for sid, ticker, signal_type, trigger_price, target_price, stop_loss, status, created_at in signals:
             hold_days = get_ticker_hold_days(cur, ticker)
 
-            # Ensure trade signal is mature
+            # Ensure trade signal is mature and at least one post-maturity US close has occurred
             target_dt = created_at + timedelta(days=hold_days)
             if target_dt > now:
+                continue
+
+            entry_date = created_at.date()
+            exit_date = target_dt.date()
+            effective_exit_date = exit_date
+            if effective_exit_date.weekday() == 5:
+                effective_exit_date += timedelta(days=2)
+            elif effective_exit_date.weekday() == 6:
+                effective_exit_date += timedelta(days=1)
+
+            if now_et.date() < effective_exit_date or (
+                now_et.date() == effective_exit_date and now_et.hour < 17
+            ):
                 continue
 
             trigger_price = float(trigger_price)
             target_price = float(target_price) if target_price else None
             stop_loss = float(stop_loss) if stop_loss else None
-
-            entry_date = created_at.date()
-            exit_date = target_dt.date()
 
             # ── Intra-period target/stop check using daily OHLCV ──────────────
             # Check if price HIT the target or stop DURING the hold period.
@@ -172,9 +191,19 @@ def evaluate_past_signals(conn=None) -> int:
                 # No intra-period exit — evaluate at hold-period maturity
                 eval_price = fetch_eval_price_db(cur, ticker, exit_date)
                 if eval_price is None:
-                    eval_price = fetch_eval_price_online(ticker, target_dt)
+                    cache_key = (ticker, exit_date)
+                    if cache_key not in online_price_cache:
+                        online_price_cache[cache_key] = fetch_eval_price_online(ticker, target_dt)
+                    eval_price = online_price_cache[cache_key]
                 if eval_price is None:
-                    print(f"[EVAL] [Warning] Could not resolve evaluation price for {ticker} (Target Date: {exit_date}). Skipping.")
+                    if (now.date() - exit_date).days > 14:
+                        cur.execute(f"""
+                            UPDATE {settings.mimir_schema}.mimir_trade_signals
+                            SET evaluation_status = 'UNRESOLVABLE',
+                                evaluated_at      = NOW()
+                            WHERE id = %s
+                        """, (sid,))
+                        unresolvable_count += 1
                     continue
 
                 if signal_type.upper() == 'BUY':
@@ -201,6 +230,9 @@ def evaluate_past_signals(conn=None) -> int:
                 f"PnL: {pnl_pct:.2f}% | Exit: {exit_reason} | Status: {eval_status}"
             )
             evaluated_count += 1
+
+        if unresolvable_count > 0:
+            print(f"[EVAL] Marked {unresolvable_count} stale unresolvable signal(s) (>14d past maturity) as UNRESOLVABLE.")
 
         conn.commit()
         cur.close()

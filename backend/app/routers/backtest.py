@@ -18,6 +18,7 @@ class BacktestRequest(BaseModel):
     style: str = Field("long_short", description="long_short or long_only")
     portfolio_size: Optional[int] = Field(None, description="Trade top/bottom N assets. None to trade all.")
     markets: Optional[List[str]] = Field(None, description="Filter for specific markets: e.g. us, china, korea, japan, thailand, crypto, forex, commodity")
+    save_history: bool = Field(True, description="Whether to persist this backtest run into mimir_backtest_history")
 
 class MetricResponse(BaseModel):
     sharpe: float
@@ -68,36 +69,37 @@ def run_backtest(req: BacktestRequest):
             portfolio_size=req.portfolio_size
         )
         
-        # Save run statistics to database
-        conn = get_db_connection()
-        cur = conn.cursor()
-        try:
-            # We map float("-inf") to -999.99 for database storage compatibility
-            m = result["metrics"]
-            def clean_db_val(v):
-                import math
-                if math.isinf(v) or math.isnan(v):
-                    return -999.99
-                return v
+        # Save run statistics to database (skip when save_history=False, e.g. drawer previews)
+        if req.save_history:
+            conn = get_db_connection()
+            cur = conn.cursor()
+            try:
+                # We map float("-inf") to -999.99 for database storage compatibility
+                m = result["metrics"]
+                def clean_db_val(v):
+                    import math
+                    if math.isinf(v) or math.isnan(v):
+                        return -999.99
+                    return v
 
-            cur.execute("""
-                INSERT INTO yggdrasil.mimir_backtest_history (
-                    formula, universe, style, start_date, end_date, holding_period, slippage_bps, portfolio_size, markets,
-                    sharpe, annualized_return, max_drawdown, turnover, fitness, win_rate, ic
-                ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
-            """, (
-                req.formula, req.universe, req.style, req.start_date, req.end_date, req.holding_period, req.slippage_bps, req.portfolio_size,
-                req.markets or [],
-                clean_db_val(m["sharpe"]), clean_db_val(m["annualized_return"]), clean_db_val(m["max_drawdown"]),
-                clean_db_val(m["turnover"]), clean_db_val(m["fitness"]), clean_db_val(m["win_rate"]), clean_db_val(m["ic"])
-            ))
-            conn.commit()
-        except Exception as db_err:
-            conn.rollback()
-            print(f"[BACKTEST] DB save failed: {db_err}")
-        finally:
-            cur.close()
-            conn.close()
+                cur.execute("""
+                    INSERT INTO yggdrasil.mimir_backtest_history (
+                        formula, universe, style, start_date, end_date, holding_period, slippage_bps, portfolio_size, markets,
+                        sharpe, annualized_return, max_drawdown, turnover, fitness, win_rate, ic
+                    ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                """, (
+                    req.formula, req.universe, req.style, req.start_date, req.end_date, req.holding_period, req.slippage_bps, req.portfolio_size,
+                    req.markets or [],
+                    clean_db_val(m["sharpe"]), clean_db_val(m["annualized_return"]), clean_db_val(m["max_drawdown"]),
+                    clean_db_val(m["turnover"]), clean_db_val(m["fitness"]), clean_db_val(m["win_rate"]), clean_db_val(m["ic"])
+                ))
+                conn.commit()
+            except Exception as db_err:
+                conn.rollback()
+                print(f"[BACKTEST] DB save failed: {db_err}")
+            finally:
+                cur.close()
+                conn.close()
 
         return result
     except ValueError as ve:

@@ -39,11 +39,7 @@ from backend.app.integration.mt5_executor import (
 )
 import backend.app.integration.mt5_executor as mt5_exec
 from bong_strats.indicators import OUCalibrator, compute_multi_horizon_comparator
-from bong_strats.strategies.sentiment.news_sentiment_momentum import NewsSentimentMomentumStrategy
 from bong_strats.strategies.mean_reversion.ou_mean_reversion import OUMeanReversionStrategy
-from bong_strats.strategies.mean_reversion.rsi_trend_news import RSITrendNewsStrategy
-from bong_strats.strategies.mean_reversion.climax_m5_snapback import ClimaxM5SnapbackStrategy
-from bong_strats.strategies.momentum.volume_exhaustion import VolumeExhaustionReversalStrategy
 from backend.app.services.sector_rotation_service import (
     get_defensive_rotation_signal,
     classify_ticker_sector_fast,
@@ -69,26 +65,19 @@ _engine_generation = 0
 _engine_thread: Optional[threading.Thread] = None
 _ORDER_LOCK_FILE = Path(__file__).resolve().parent.parent / "data" / ".mt5_order_dispatch.lock"
 
-# Active canonical strategy magic numbers & comment prefixes (math-named, asset-agnostic)
+# Active canonical strategy magic numbers & comment prefixes
+# (Inferior strategies retired to archive/strategies/; their magics remain in _LEGACY_BOT_MAGICS for PnL accounting)
 STRATEGY_MAGIC_MAP = {
     "war_rig": 202409,
-    "news_sentiment_momentum": 202610,
     "ou_mean_reversion": 202613,
-    "rsi_trend_news": 202615,
-    "volume_exhaustion_reversal": 202614,
-    "climax_m5_snapback": 202619,
 }
 STRATEGY_PREFIX_MAP = {
     "war_rig": "WR",
-    "news_sentiment_momentum": "NS",
     "ou_mean_reversion": "OU",
-    "rsi_trend_news": "RT",
-    "volume_exhaustion_reversal": "VE",
-    "climax_m5_snapback": "CS",
 }
 
-# Legacy magics retained ONLY for realized-PnL & profit-cap accounting of historical/existing deals
-_LEGACY_BOT_MAGICS = {202608, 202609, 202611, 202612, 202616, 202617, 202618}
+# Legacy / archived magics retained ONLY for realized-PnL & profit-cap accounting of historical/existing deals
+_LEGACY_BOT_MAGICS = {202608, 202609, 202610, 202611, 202612, 202614, 202615, 202616, 202617, 202618, 202619}
 
 # Strict asset-class filters (ZERO FOREX across all modes; Two-Book Split: HIGH_VOL vs US_STOCKS)
 _FX_CURRENCY_TAGS = (
@@ -250,28 +239,9 @@ _live_config = {
             "lot_size": 0.01,
             "max_open_positions": 1,
             "max_strategy_positions": 5,
-            "min_conviction": 0.75,
-            "sl_atr_mult": 1.5,
-            "tp_atr_mult": 3.0,
-        },
-        "news_sentiment_momentum": {
-            "enabled": True,
-            "market_mode": "US_STOCKS",
-            "timeframe": "D1",
-            "stock_timeframe": "D1",
-            "symbols": list(US_STOCK_BASKET),
-            "use_top_movers": True,
-            "top_movers_limit": 10,
-            "lot_size": 0.01,
-            "max_open_positions": 1,
-            "max_strategy_positions": 4,
-            "long_sentiment_threshold": 0.35,
-            "short_sentiment_threshold": 0.35,
-            "min_confidence": 0.70,
-            "sl_atr_mult": 2.2,
-            "tp_atr_mult": 4.0,
-            "profit_lock_ratio": 0.70,
-            "min_hold_before_flip_mins": 60.0,
+            "min_conviction": 0.78,
+            "sl_atr_mult": 1.35,
+            "tp_atr_mult": 2.5,
         },
         "ou_mean_reversion": {
             "enabled": True,
@@ -290,71 +260,6 @@ _live_config = {
             "sl_atr_mult": 1.8,
             "tp_atr_mult": 3.2,
             "news_veto_thresh": 0.30,
-        },
-        "rsi_trend_news": {
-            "enabled": True,
-            "market_mode": "HIGH_VOL",
-            "timeframe": "M30",
-            "stock_timeframe": "H1",
-            "symbols": list(HIGH_VOL_BASKET),
-            "use_top_movers": False,
-            "top_movers_limit": 10,
-            "lot_size": 0.01,
-            "max_open_positions": 1,
-            "max_strategy_positions": 4,
-            "rsi_period": 14,
-            "oversold_thresh": 34.0,
-            "overbought_thresh": 66.0,
-            "trend_ema_period": 200,
-            "news_veto_thresh": 0.25,
-            "require_reversal_confirm": True,
-            "sl_atr_mult": 1.8,
-            "tp_atr_mult": 3.2,
-        },
-        "volume_exhaustion_reversal": {
-            "enabled": True,
-            "market_mode": "HIGH_VOL",
-            "timeframe": "H1",
-            "symbols": list(HIGH_VOL_BASKET),
-            "use_top_movers": False,
-            "top_movers_limit": 10,
-            "lot_size": 0.01,
-            "max_open_positions": 1,
-            "max_strategy_positions": 4,
-            "volume_lookback": 24,
-            "volume_multiple": 1.70,
-            "candle_atr_mult": 1.45,
-            "wick_rejection_ratio": 0.35,
-            "ou_lookback": 48,
-            "ou_zscore_entry": 1.75,
-            "ou_min_remaining_z": 0.15,
-            "ou_zscore_exit": 0.15,
-            "min_ou_theta": 0.010,
-            "news_veto_thresh": 0.40,
-            "sl_atr_mult": 1.6,
-            "max_stop_atr_mult": 2.6,
-            "tp_atr_mult": 3.0,
-        },
-        "climax_m5_snapback": {
-            "enabled": True,
-            "market_mode": "HIGH_VOL",
-            "timeframe": "M5",
-            # Scoped to continuous Commodities, Metals & Spot Crypto (excludes leveraged equity gap-rockets MSTR/TQQQ/SOXL)
-            "symbols": ["XAUUSD", "XAGUSD", "XPTUSD", "UNG", "IBIT", "BTCUSD", "ETHUSD", "SOLUSD"],
-            "use_top_movers": False,
-            "top_movers_limit": 10,
-            "lot_size": 0.01,
-            "max_open_positions": 1,
-            "max_strategy_positions": 4,
-            "h1_range_atr_mult": 1.40,
-            "h1_volume_mult": 1.30,
-            "ou_zscore_entry": 1.80,
-            "rsi_overbought": 70.0,
-            "rsi_oversold": 30.0,
-            "tp_retrace_frac": 0.25,
-            "sl_m5_atr_buffer": 1.0,
-            "max_holding_minutes": 30.0,
-            "news_veto_thresh": 0.50,
         },
     },
     "max_total_lots_per_symbol": 0.05,
@@ -2038,12 +1943,12 @@ def _live_trading_worker_loop(run_gen: int = 0):
         _engine_running = False
         return
 
-    # Instantiate active math-named strategies
-    sentiment_strat = NewsSentimentMomentumStrategy(mode="static")
+    # Instantiate active streamlined strategies (War Rig runs via WarRigEngine; OU covers Book 1 High-Vol)
     ou_strat = OUMeanReversionStrategy(mode="static")
-    rsi_trend_news = RSITrendNewsStrategy()
-    vol_exhaustion = VolumeExhaustionReversalStrategy()
-    climax_snapback = ClimaxM5SnapbackStrategy()
+    sentiment_strat = None
+    rsi_trend_news = None
+    vol_exhaustion = None
+    climax_snapback = None
     last_sim_sig_bar_time: Dict[str, Any] = {}
     last_live_order_bar_time: Dict[str, Any] = {}
 

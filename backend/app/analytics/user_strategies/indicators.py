@@ -141,15 +141,31 @@ class KalmanPairEstimator:
         y_arr = np.asarray(y, dtype=float)
         x_arr = np.asarray(x, dtype=float)
         n = len(y_arr)
+        if n == 0:
+            empty = np.array([], dtype=float)
+            return empty, empty, empty, empty, empty
 
         alpha = np.zeros(n)
         beta = np.zeros(n)
         spread = np.zeros(n)
         spread_std = np.zeros(n)
 
-        # State vector [alpha, beta]
+        # Warm-start state vector [alpha, beta] via OLS on initial valid window to avoid t=0 burn-in spike
+        valid_mask = ~(np.isnan(y_arr) | np.isnan(x_arr))
+        valid_idx = np.where(valid_mask)[0]
         theta = np.zeros(2)
-        P = np.eye(2) * 1.0
+        if len(valid_idx) >= 4:
+            warmup = min(20, max(4, len(valid_idx) // 4))
+            w_idx = valid_idx[:warmup]
+            X_w = np.column_stack([np.ones(len(w_idx)), x_arr[w_idx]])
+            try:
+                theta, _, _, _ = np.linalg.lstsq(X_w, y_arr[w_idx], rcond=None)
+            except Exception:
+                theta = np.array([float(y_arr[valid_idx[0]]), 0.0])
+        elif len(valid_idx) >= 1:
+            theta = np.array([float(y_arr[valid_idx[0]]), 0.0])
+
+        P = np.eye(2) * 1e-4
         Q = np.eye(2) * self.delta
 
         for t in range(n):
@@ -169,10 +185,17 @@ class KalmanPairEstimator:
 
             alpha[t] = theta[0]
             beta[t] = theta[1]
-            spread[t] = error
+            spread[t] = y_arr[t] - (theta[0] + theta[1] * x_arr[t])
             spread_std[t] = np.sqrt(max(F, 1e-8))
 
-        zscore = np.where(spread_std > 1e-8, spread / spread_std, 0.0)
+        # Compute z-score on rolling structural equilibrium spread (fallback to innovation std during initial bars)
+        win_len = min(30, max(5, n // 2))
+        s_series = pd.Series(spread)
+        roll_mean = s_series.rolling(win_len, min_periods=min(5, win_len)).mean().to_numpy()
+        roll_std = s_series.rolling(win_len, min_periods=min(5, win_len)).std(ddof=0).to_numpy()
+        eff_std = np.where(np.isfinite(roll_std) & (roll_std > 1e-8), roll_std, spread_std)
+        eff_mean = np.where(np.isfinite(roll_mean), roll_mean, 0.0)
+        zscore = np.where(eff_std > 1e-8, (spread - eff_mean) / eff_std, 0.0)
         return alpha, beta, spread, spread_std, zscore
 
 
@@ -200,24 +223,31 @@ class VolatilityModel:
         return np.sqrt(sigma2)
 
 
-def compute_ou_features(df: pd.DataFrame, lookback: int = 100) -> pd.DataFrame:
-    """Add ou_zscore / ou_theta columns to df if not already present."""
+def compute_ou_features(df: pd.DataFrame | pd.Series, lookback: int = 100, window: int | None = None) -> pd.DataFrame:
+    """Add ou_zscore / ou_theta columns to df if not already present (supports DataFrame or Series)."""
+    if window is not None:
+        lookback = int(window)
+    if isinstance(df, pd.Series):
+        df = pd.DataFrame({"close": df}, index=df.index)
     if "ou_zscore" in df.columns:
         return df
 
     calibrator = OUCalibrator()
     close = df["close"]
     log_close = np.log(close.where(close > 0, np.nan))
-    zscores = np.full(len(df), np.nan)
-    thetas = np.full(len(df), np.nan)
+    log_vals = log_close.to_numpy(dtype=float)
+    n = len(log_vals)
+    zscores = np.full(n, np.nan)
+    thetas = np.full(n, np.nan)
 
-    for i in range(lookback, len(df)):
-        win = log_close.iloc[i - lookback : i + 1].dropna().values
+    for i in range(lookback, n):
+        win = log_vals[i - lookback : i + 1]
+        win = win[~np.isnan(win)]
         if len(win) < 20:
             continue
         theta, mu, sigma = calibrator.calibrate(win)
         zscores[i] = calibrator.zscore(
-            log_close.iloc[i], mu, sigma, theta, sample_std=np.std(win)
+            log_vals[i], mu, sigma, theta, sample_std=float(np.std(win))
         )
         thetas[i] = theta
 

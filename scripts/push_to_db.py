@@ -62,21 +62,35 @@ def insert_articles(records):
         print("No fuckin' records. Exit.")
         return
 
-    conn = psycopg2.connect(DB_URL)
+    conn = psycopg2.connect(
+        DB_URL,
+        connect_timeout=5,
+        options="-c statement_timeout=30000 -c lock_timeout=5000 -c idle_in_transaction_session_timeout=60000",
+    )
     cur = conn.cursor()
 
-    # Ensure table exists with title_hash
-    cur.execute(CREATE_TABLE_SQL)
-
-    # Ensure title_hash column exists (in case table existed without it)
-    cur.execute("""
-        ALTER TABLE yggdrasil.mimir_raw_articles 
-        ADD COLUMN IF NOT EXISTS title_hash VARCHAR(32) UNIQUE;
-    """)
-    cur.execute("""
-        CREATE INDEX IF NOT EXISTS idx_raw_articles_title_hash 
-        ON yggdrasil.mimir_raw_articles (title_hash);
-    """)
+    # Ensure table and title_hash column exist without acquiring AccessExclusiveLock on every run
+    cur.execute("SELECT to_regclass('yggdrasil.mimir_raw_articles') IS NOT NULL;")
+    table_exists = cur.fetchone()[0]
+    if not table_exists:
+        cur.execute(CREATE_TABLE_SQL)
+    else:
+        cur.execute("""
+            SELECT 1
+            FROM information_schema.columns
+            WHERE table_schema = 'yggdrasil'
+              AND table_name = 'mimir_raw_articles'
+              AND column_name = 'title_hash';
+        """)
+        if cur.fetchone() is None:
+            cur.execute("""
+                ALTER TABLE yggdrasil.mimir_raw_articles 
+                ADD COLUMN IF NOT EXISTS title_hash VARCHAR(32) UNIQUE;
+            """)
+            cur.execute("""
+                CREATE INDEX IF NOT EXISTS idx_raw_articles_title_hash 
+                ON yggdrasil.mimir_raw_articles (title_hash);
+            """)
 
     # Pre-calculate hashes and ensure url_hash is set
     for r in records:

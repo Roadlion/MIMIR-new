@@ -5,6 +5,7 @@ import time
 import csv
 import math
 from datetime import datetime
+from typing import Optional
 import MetaTrader5 as mt5
 
 if hasattr(sys.stdout, "reconfigure"):
@@ -17,6 +18,7 @@ sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from backend.app.database import get_db_connection
 from backend.app.config import get_settings
+from backend.app.routers.prices import DEFAULT_TICKERS
 from backend.app.services.process_manager import record_pid, apply_low_process_priority, is_mt5_terminal_running
 from psycopg2.extras import execute_values
 
@@ -65,39 +67,45 @@ def get_db_tickers():
     conn = get_db_connection()
     try:
         cur = conn.cursor()
-        
-        # Get from dynamic tickers
-        cur.execute(f"SELECT DISTINCT ticker FROM {settings.mimir_schema}.mimir_dynamic_tickers WHERE ticker IS NOT NULL")
-        dynamic = [r[0] for r in cur.fetchall()]
-        
-        # Get from recent sentiment impacts (last 7 days)
+
+        # Get from recent high-signal sentiment impacts (last 24 hours, capped for 1-minute cycle budget)
         cur.execute(f"""
-            SELECT DISTINCT ticker FROM {settings.mimir_schema}.mimir_sentiment_impacts 
-            WHERE ticker IS NOT NULL AND created_at >= NOW() - INTERVAL '7 days'
+            SELECT ticker FROM (
+                SELECT DISTINCT ticker, MAX(created_at) AS latest_at
+                FROM {settings.mimir_schema}.mimir_sentiment_impacts
+                WHERE ticker IS NOT NULL AND created_at >= NOW() - INTERVAL '24 hours'
+                GROUP BY ticker
+                ORDER BY latest_at DESC
+                LIMIT 150
+            ) t
         """)
         sentiment = [r[0] for r in cur.fetchall()]
-        
+
         # Get from portfolio
         cur.execute(f"SELECT DISTINCT ticker FROM {settings.mimir_schema}.mimir_portfolio WHERE ticker IS NOT NULL")
         portfolio = [r[0] for r in cur.fetchall()]
-        
+
         # Merge and filter valid candidates
-        all_tickers = [tk.strip().upper() for tk in set(dynamic + sentiment + portfolio) if is_mt5_candidate(tk)]
-        
+        all_tickers = [
+            tk.strip().upper()
+            for tk in set(list(DEFAULT_TICKERS) + sentiment + portfolio)
+            if is_mt5_candidate(tk)
+        ]
+
         # Ensure core equities and crypto are present
         core = [
-            "NVDA", "AAPL", "GOOGL", "MSFT", "AMZN", 
-            "AVGO", "META", "TSLA", "MU", "BRK.B", 
-            "LLY", "JPM", "WMT", "AMD", "V", 
-            "JNJ", "XOM", "INTC", "MA", "AMAT", 
-            "CSCO", "LRCX", "ABBV", "CAT", "BAC", 
-            "COST", "UNH", "GE", "ORCL", "CVX", 
-            "MS", "KO", "PG", "HD", "GS", 
-            "PLTR", "NFLX", "KLAC", "MRK", "DELL", 
-            "PANW", "GEV", "TXN", "AXP", "LIN", 
+            "NVDA", "AAPL", "GOOGL", "MSFT", "AMZN",
+            "AVGO", "META", "TSLA", "MU", "BRK.B",
+            "LLY", "JPM", "WMT", "AMD", "V",
+            "JNJ", "XOM", "INTC", "MA", "AMAT",
+            "CSCO", "LRCX", "ABBV", "CAT", "BAC",
+            "COST", "UNH", "GE", "ORCL", "CVX",
+            "MS", "KO", "PG", "HD", "GS",
+            "PLTR", "NFLX", "KLAC", "MRK", "DELL",
+            "PANW", "GEV", "TXN", "AXP", "LIN",
             "ANET", "C", "CRWD", "IBM", "TMUS", "BTCUSD"
         ]
-        return list(set(all_tickers + core))
+        return sorted(set(all_tickers + core))
     finally:
         conn.close()
 
@@ -145,6 +153,7 @@ def parse_bar_time(raw_time) -> str:
         return None
 
 _fetcher_connected = False
+_MAX_BIGINT = 9223372036854775807
 
 
 def ensure_fetcher_mt5_connected() -> bool:
@@ -169,93 +178,83 @@ def ensure_fetcher_mt5_connected() -> bool:
     return False
 
 
+def _parse_mt5_rate_row(b_symbol: str, bar) -> Optional[list]:
+    """Validates and converts a single MT5 rate bar into [ticker, bar_time, open, high, low, close, vol]."""
+    bar_time = parse_bar_time(bar['time'])
+    if not bar_time:
+        return None
+
+    open_val = float(bar['open'])
+    high_val = float(bar['high'])
+    low_val = float(bar['low'])
+    close_val = float(bar['close'])
+
+    if not (math.isfinite(open_val) and math.isfinite(high_val) and math.isfinite(low_val) and math.isfinite(close_val)):
+        return None
+    if open_val <= 0.0 or high_val <= 0.0 or low_val <= 0.0 or close_val <= 0.0:
+        return None
+    if high_val < low_val:
+        return None
+    if open_val > 1e12 or high_val > 1e12 or low_val > 1e12 or close_val > 1e12:
+        return None
+
+    vol = 0
+    try:
+        raw_tv = int(bar['tick_volume'])
+        if raw_tv == 18446744073709551615 or raw_tv < 0:
+            vol = 0
+        elif raw_tv > _MAX_BIGINT:
+            vol = _MAX_BIGINT
+        else:
+            vol = raw_tv
+    except (ValueError, TypeError, OverflowError):
+        vol = 0
+
+    if vol == 0 and hasattr(bar, 'dtype') and 'real_volume' in bar.dtype.names:
+        try:
+            raw_rv = int(bar['real_volume'])
+            if 0 < raw_rv <= _MAX_BIGINT and raw_rv != 18446744073709551615:
+                vol = raw_rv
+        except (ValueError, TypeError, OverflowError):
+            pass
+
+    display_symbol = symbol_map.get(b_symbol, b_symbol)
+    return [display_symbol, bar_time, open_val, high_val, low_val, close_val, vol]
+
+
+def _dedupe_and_sort_rows(batch_rows: list) -> list:
+    """Deduplicates and sorts rows by (ticker, timestamp) for deterministic PostgreSQL lock ordering."""
+    seen = set()
+    deduped = []
+    for r in batch_rows:
+        key = (r[0], r[1])
+        if key not in seen:
+            seen.add(key)
+            deduped.append(r)
+    return sorted(deduped, key=lambda x: (x[0], x[1]))
+
+
 def fetch_and_log():
     if not ensure_fetcher_mt5_connected():
         return
 
     log_time = datetime.now().strftime('%H:%M:%S')
     batch_rows = []
-    
-    # Maximum signed 64-bit integer supported by PostgreSQL BIGINT
-    MAX_BIGINT = 9223372036854775807
-    
+
     for b_symbol in active_symbols:
         if not is_mt5_terminal_running():
             break
         try:
             rates = mt5.copy_rates_from_pos(b_symbol, mt5.TIMEFRAME_M1, 0, 1)
-            
             if rates is not None and len(rates) > 0:
-                bar = rates[0]
-                bar_time = parse_bar_time(bar['time'])
-                if not bar_time:
-                    # Skip corrupt or uninitialized bar timestamps (do not fabricate fake current time)
-                    continue
-
-                open_val = float(bar['open'])
-                high_val = float(bar['high'])
-                low_val = float(bar['low'])
-                close_val = float(bar['close'])
-
-                # Validate price finiteness and sanity
-                if not (math.isfinite(open_val) and math.isfinite(high_val) and math.isfinite(low_val) and math.isfinite(close_val)):
-                    continue
-                if open_val <= 0.0 or high_val <= 0.0 or low_val <= 0.0 or close_val <= 0.0:
-                    continue
-                if high_val < low_val:
-                    continue
-                if open_val > 1e12 or high_val > 1e12 or low_val > 1e12 or close_val > 1e12:
-                    continue
-
-                # Guard against PostgreSQL BIGINT overflow (signed 64-bit max: 9,223,372,036,854,775,807)
-                # MT5 returns np.uint64 which can be (ulong)-1 (18446744073709551615) or exceed 2^63 - 1
-                vol = 0
-                try:
-                    raw_tv = int(bar['tick_volume'])
-                    if raw_tv == 18446744073709551615 or raw_tv < 0:
-                        vol = 0
-                    elif raw_tv > MAX_BIGINT:
-                        vol = MAX_BIGINT
-                    else:
-                        vol = raw_tv
-                except (ValueError, TypeError, OverflowError):
-                    vol = 0
-
-                # If tick_volume is 0, check real_volume if available
-                if vol == 0 and hasattr(bar, 'dtype') and 'real_volume' in bar.dtype.names:
-                    try:
-                        raw_rv = int(bar['real_volume'])
-                        if 0 < raw_rv <= MAX_BIGINT and raw_rv != 18446744073709551615:
-                            vol = raw_rv
-                    except (ValueError, TypeError, OverflowError):
-                        pass
-
-                display_symbol = symbol_map.get(b_symbol, b_symbol)
-                
-                batch_rows.append([
-                    display_symbol,
-                    bar_time,
-                    open_val,
-                    high_val,
-                    low_val,
-                    close_val,
-                    vol
-                ])
-            else:
-                pass
+                row = _parse_mt5_rate_row(b_symbol, rates[0])
+                if row:
+                    batch_rows.append(row)
         except Exception as sym_err:
             print(f"[DATA WARNING] Skipping {b_symbol} due to parse error: {sym_err}")
-            
+
     if batch_rows:
-        # Deduplicate and sort batch_rows by (ticker, timestamp) to enforce deterministic PostgreSQL lock ordering
-        seen = set()
-        deduped_rows = []
-        for r in batch_rows:
-            key = (r[0], r[1])
-            if key not in seen:
-                seen.add(key)
-                deduped_rows.append(r)
-        sorted_rows = sorted(deduped_rows, key=lambda x: (x[0], x[1]))
+        sorted_rows = _dedupe_and_sort_rows(batch_rows)
 
         max_retries = 3
         for attempt in range(max_retries):
@@ -263,38 +262,8 @@ def fetch_and_log():
             try:
                 conn = get_db_connection()
                 cur = conn.cursor()
-                
-                sql = f"""
-                INSERT INTO {settings.mimir_schema}.mimir_hourly_ohlcv 
-                (ticker, timestamp, open, high, low, close, volume)
-                VALUES %s
-                ON CONFLICT (ticker, timestamp) DO UPDATE 
-                SET open = EXCLUDED.open,
-                    high = EXCLUDED.high,
-                    low = EXCLUDED.low,
-                    close = EXCLUDED.close,
-                    volume = EXCLUDED.volume,
-                    scraped_at = NOW();
-                """
-                
-                execute_values(cur, sql, sorted_rows)
-                
-                # Also log to mimir_minute_ohlcv
-                min_sql = f"""
-                INSERT INTO {settings.mimir_schema}.mimir_minute_ohlcv 
-                (ticker, timestamp, open, high, low, close, volume)
-                VALUES %s
-                ON CONFLICT (ticker, timestamp) DO UPDATE 
-                SET open = EXCLUDED.open,
-                    high = EXCLUDED.high,
-                    low = EXCLUDED.low,
-                    close = EXCLUDED.close,
-                    volume = EXCLUDED.volume,
-                    scraped_at = NOW();
-                """
-                execute_values(cur, min_sql, sorted_rows)
 
-                # Upsert into mimir_latest_prices for instant sub-millisecond retrieval (deduped by ticker)
+                # Upsert into mimir_latest_prices for instant sub-millisecond UI/SSE retrieval (1 row per ticker)
                 latest_by_ticker = {}
                 for r in sorted_rows:
                     latest_by_ticker[r[0]] = (r[0], r[5], r[5], 0.0, r[6], r[2], r[3], r[4], r[1])
@@ -327,8 +296,7 @@ def fetch_and_log():
                 cur.close()
                 conn.close()
                 
-                print(f"\n--- Logged Batch to DB at {log_time} ---")
-                print(f"Inserted {len(sorted_rows)} rows.")
+                print(f"\n--- Updated mimir_latest_prices at {log_time} ({len(latest_rows)} tickers) ---")
                 break
                 
             except Exception as e:
@@ -338,12 +306,88 @@ def fetch_and_log():
                         conn.close()
                     except Exception:
                         pass
-                if "deadlock" in str(e).lower() and attempt < max_retries - 1:
-                    time.sleep(0.2 * (attempt + 1))
-                    print(f"[DB RETRY] Deadlock detected, retrying batch insert (attempt {attempt + 2}/{max_retries})...")
+                err_lower = str(e).lower()
+                is_transient_lock = (
+                    "deadlock" in err_lower
+                    or "lock timeout" in err_lower
+                    or "canceling statement" in err_lower
+                )
+                if is_transient_lock and attempt < max_retries - 1:
+                    time.sleep(0.5 * (attempt + 1))
+                    print(f"[DB RETRY] Transient lock contention, retrying batch insert (attempt {attempt + 2}/{max_retries})...")
                 else:
                     print(f"[DB ERROR] {e}")
                     break
+
+def fetch_and_log_hourly(bars_count: int = 2):
+    """Fetches MT5 H1 bars and upserts them into mimir_hourly_ohlcv (powers v_mimir_daily_ohlcv)."""
+    if not ensure_fetcher_mt5_connected():
+        return
+    log_time = datetime.now().strftime('%H:%M:%S')
+    batch_rows = []
+
+    for b_symbol in active_symbols:
+        if not is_mt5_terminal_running():
+            break
+        try:
+            rates = mt5.copy_rates_from_pos(b_symbol, mt5.TIMEFRAME_H1, 0, bars_count)
+            if rates is not None and len(rates) > 0:
+                for bar in rates:
+                    row = _parse_mt5_rate_row(b_symbol, bar)
+                    if row:
+                        batch_rows.append(row)
+        except Exception as sym_err:
+            print(f"[HOURLY DATA WARNING] Skipping {b_symbol}: {sym_err}")
+
+    if not batch_rows:
+        return
+
+    sorted_rows = _dedupe_and_sort_rows(batch_rows)
+    max_retries = 3
+    for attempt in range(max_retries):
+        conn = None
+        try:
+            conn = get_db_connection()
+            cur = conn.cursor()
+            sql = f"""
+            INSERT INTO {settings.mimir_schema}.mimir_hourly_ohlcv
+            (ticker, timestamp, open, high, low, close, volume)
+            VALUES %s
+            ON CONFLICT (ticker, timestamp) DO UPDATE
+            SET open = EXCLUDED.open,
+                high = EXCLUDED.high,
+                low = EXCLUDED.low,
+                close = EXCLUDED.close,
+                volume = EXCLUDED.volume,
+                scraped_at = NOW();
+            """
+            # Batch in chunks of 2000 so initial backfills don't hold long locks
+            for i in range(0, len(sorted_rows), 2000):
+                execute_values(cur, sql, sorted_rows[i:i + 2000])
+            conn.commit()
+            cur.close()
+            conn.close()
+            print(f"--- Updated mimir_hourly_ohlcv at {log_time} ({len(sorted_rows)} H1 bars) ---")
+            break
+        except Exception as e:
+            if conn:
+                try:
+                    conn.rollback()
+                    conn.close()
+                except Exception:
+                    pass
+            err_lower = str(e).lower()
+            is_transient_lock = (
+                "deadlock" in err_lower
+                or "lock timeout" in err_lower
+                or "canceling statement" in err_lower
+            )
+            if is_transient_lock and attempt < max_retries - 1:
+                time.sleep(0.5 * (attempt + 1))
+            else:
+                print(f"[HOURLY DB ERROR] {e}")
+                break
+
 
 def _resolve_active_symbols():
     symbols = get_db_tickers()
@@ -352,10 +396,10 @@ def _resolve_active_symbols():
     for symbol in symbols:
         resolved = resolve_broker_symbol(symbol)
         if resolved:
-            print(f"[SYMBOL OK] Active and tracking: {symbol} (Broker symbol: {resolved})")
             if resolved not in active_symbols:
                 active_symbols.append(resolved)
             symbol_map[resolved] = symbol
+    return len(symbols)
 
 
 def main():
@@ -374,23 +418,25 @@ def main():
         return
     print("[SUCCESS] Connected to MT5 Terminal.")
 
-    _resolve_active_symbols()
+    total_candidates = _resolve_active_symbols()
 
     if not active_symbols:
         print("[CRITICAL] No valid symbols to track. Stopping script.")
         mt5.shutdown()
         sys.exit(1)
 
-    print(f"[INFO] Successfully resolved {len(active_symbols)} active broker symbols.")
+    print(f"[INFO] Successfully resolved {len(active_symbols)}/{total_candidates} active broker symbols.")
 
     # --- 3. Run Instantly First ---
     print("\n[STARTING] Pulling initial batch immediately...")
     try:
         fetch_and_log()
+        fetch_and_log_hourly(bars_count=24)
     except Exception as init_err:
         print(f"[INIT PULL ERROR] {init_err}")
 
-    print("\n[RUNNING] Initial pull done. Now entering 1-minute clock sync loop...")
+    print("\n[RUNNING] Initial pull done. Now entering 1-minute clock sync loop (H1 every 15m)...")
+    minute_counter = 0
 
     offline_logged = False
     try:
@@ -422,8 +468,11 @@ def main():
                 break
 
             # Trigger every turnaround minute
+            minute_counter += 1
             try:
                 fetch_and_log()
+                if minute_counter % 15 == 0:
+                    fetch_and_log_hourly(bars_count=2)
             except Exception as loop_err:
                 print(f"[LOOP FETCH ERROR] {loop_err}")
 

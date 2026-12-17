@@ -180,26 +180,39 @@ def scrape_feeds():
         "Upgrade-Insecure-Requests": "1"
     })
     
+    consecutive_blocks = 0
     for channel, url in REDDIT_FEEDS.items():
-        max_retries = 3
-        backoff = 10.0
-        
+        max_retries = 2
+        backoff = 3.0
+        blocked = False
+
         for attempt in range(max_retries):
             try:
                 print(f"Fetching {channel} RSS (attempt {attempt+1}/{max_retries})...")
                 resp = sess.get(url, timeout=10)
-                
+
                 if resp.status_code == 429:
-                    delay = backoff * (2.5 ** attempt) + random.uniform(2.0, 5.0)
-                    print(f"⚠️ Rate limited (429) on {channel}. Backing off for {delay:.1f}s...")
-                    time.sleep(delay)
-                    continue
-                    
-                if resp.status_code != 200:
-                    print(f"⚠️ Failed to fetch {channel}: HTTP {resp.status_code}")
+                    if attempt < max_retries - 1:
+                        delay = backoff + random.uniform(0.5, 1.5)
+                        time.sleep(delay)
+                        continue
+                    blocked = True
                     break
-                    
+
+                if resp.status_code in (403, 404):
+                    blocked = True
+                    break
+
+                if resp.status_code != 200:
+                    print(f"[SOCIAL] {channel} returned HTTP {resp.status_code}; skipping.")
+                    break
+
+                if "<html" in resp.text[:300].lower():
+                    blocked = True
+                    break
+
                 feed = feedparser.parse(resp.text)
+                consecutive_blocks = 0
                 feed_posts = 0
                 
                 for entry in feed.entries:
@@ -243,11 +256,18 @@ def scrape_feeds():
                 break  # Success, exit retry loop
                 
             except Exception as e:
-                print(f"❌ Error scraping {channel}: {e}")
-                time.sleep(2)
-                
+                print(f"[SOCIAL] Error scraping {channel}: {e}")
+                time.sleep(1)
+
+        if blocked:
+            consecutive_blocks += 1
+            if consecutive_blocks >= 2:
+                print("[SOCIAL] Reddit RSS is currently rate-limiting/blocking unauthenticated requests; skipping remaining feeds.")
+                break
+            continue
+
         # Sleep between different feeds to be polite
-        time.sleep(8.0 + random.uniform(2.0, 5.0))
+        time.sleep(3.0 + random.uniform(0.5, 1.5))
             
     print(f"\nTotal posts scraped: {len(posts)}")
     return posts
@@ -283,9 +303,17 @@ def main():
     cur = conn.cursor()
     
     try:
-        cur.execute("ALTER TABLE yggdrasil.mimir_social_chatter ADD COLUMN IF NOT EXISTS content_hash VARCHAR(32)")
-        conn.commit()
+        cur.execute("""
+            SELECT 1 FROM information_schema.columns
+            WHERE table_schema = 'yggdrasil'
+              AND table_name = 'mimir_social_chatter'
+              AND column_name = 'content_hash'
+        """)
+        if cur.fetchone() is None:
+            cur.execute("ALTER TABLE yggdrasil.mimir_social_chatter ADD COLUMN IF NOT EXISTS content_hash VARCHAR(32)")
+            conn.commit()
     except Exception as db_err:
+        conn.rollback()
         print(f"Note: Could not run ALTER TABLE: {db_err}")
 
     # Gather existing content hashes

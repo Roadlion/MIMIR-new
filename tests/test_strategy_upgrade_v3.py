@@ -2,11 +2,7 @@ from datetime import datetime, timezone
 import numpy as np
 import pandas as pd
 
-from bong_strats.strategies.sentiment.news_sentiment_momentum import NewsSentimentMomentumStrategy
 from bong_strats.strategies.mean_reversion.ou_mean_reversion import OUMeanReversionStrategy
-from bong_strats.strategies.mean_reversion.rsi_trend_news import RSITrendNewsStrategy
-from bong_strats.strategies.momentum.volume_exhaustion import VolumeExhaustionReversalStrategy
-from bong_strats.strategies.mean_reversion.climax_m5_snapback import ClimaxM5SnapbackStrategy
 from backend.app.analytics.user_strategies.registry import reload_registries, USER_STRATEGY_REGISTRY
 from backend.app.analytics.financial_skills import evaluate_fundamental_quality
 from backend.app.services.mt5_live_engine import (
@@ -39,25 +35,22 @@ def _make_ohlcv(prices, vol=1000.0):
     )
 
 
-def test_clean_5_strategy_lineup_and_config():
+def test_streamlined_strategy_lineup_and_archived_exclusion():
     expected = {
         "war_rig",
-        "news_sentiment_momentum",
         "ou_mean_reversion",
-        "rsi_trend_news",
-        "volume_exhaustion_reversal",
-        "climax_m5_snapback",
     }
     assert set(STRATEGY_MAGIC_MAP.keys()) == expected
     assert set(_live_config["strategy_slots"].keys()) == expected
     assert _live_config["strategy_slots"]["war_rig"]["enabled"] is True
     assert _live_config["strategy_slots"]["war_rig"]["market_mode"] == "US_STOCKS"
+    assert _live_config["strategy_slots"]["war_rig"]["min_conviction"] >= 0.78
     assert _live_config["max_total_open_positions"] == 8
     assert _live_config["starter_risk_usd"] >= 50.0
     assert _live_config["cooldown_minutes"] >= 30.0
     assert _live_config["max_holding_minutes"] >= 120.0
 
-    # Ensure retired redundant strategies are gone from live registry
+    # Ensure retired & archived inferior strategies are excluded from live registry
     reload_registries(force=True)
     for retired in (
         "gold_bb_scalper",
@@ -69,6 +62,10 @@ def test_clean_5_strategy_lineup_and_config():
         "order_flow_scalper",
         "bong_scalper",
         "dual_hedge",
+        "news_sentiment_momentum",
+        "rsi_trend_news",
+        "volume_exhaustion_reversal",
+        "climax_m5_snapback",
     ):
         assert retired not in USER_STRATEGY_REGISTRY
 
@@ -155,19 +152,11 @@ def test_defensive_sector_rotation_gate():
     assert _check_sector_rotation_gate("ou_mean_reversion", "XAUUSD", "OPEN_LONG", defensive_rot, neutral_news, cfg) is None
 
 
-def test_rsi_trend_news_and_ou_news_veto():
+def test_ou_mean_reversion_news_veto():
     # Build steady uptrend then sharp 2-bar dip + bullish bounce candle
     base = list(np.linspace(100.0, 125.0, 210))
     dip_and_turn = [122.0, 118.5, 115.0, 112.0, 110.5, 111.8]
     df = _make_ohlcv(base + dip_and_turn)
-
-    rt = RSITrendNewsStrategy()
-    # Bearish news vetoes LONG even on oversold bounce
-    sigs_bear_news = rt.generate_signals(df, news_score=-0.50, sector_phase="CONSOLIDATION")
-    assert int(sigs_bear_news.iloc[-1]) <= 0
-    # Distributing sector vetoes LONG
-    sigs_dist_sec = rt.generate_signals(df, news_score=0.20, sector_phase="DISTRIBUTION")
-    assert int(sigs_dist_sec.iloc[-1]) <= 0
 
     # OU Mean Reversion wider SL & news veto
     ou = OUMeanReversionStrategy()
@@ -175,19 +164,6 @@ def test_rsi_trend_news_and_ou_news_veto():
     assert ou.min_hold_bars_for_mean_exit >= 2
     sigs_ou_bear = ou.generate_signals(df, news_score=-0.55)
     assert int(sigs_ou_bear.iloc[-1]) <= 0
-
-    # News Sentiment Momentum runs cleanly
-    ns = NewsSentimentMomentumStrategy()
-    df_sent = df.copy()
-    df_sent["sentiment_score"] = 0.65
-    res_ns = ns.evaluate_live_sentiment(df_sent)
-    assert res_ns["source"] == "DB_DEEPSEEK"
-    assert res_ns["accum_sent"] > 0.35
-
-    # Volume Exhaustion runs cleanly
-    ve = VolumeExhaustionReversalStrategy()
-    sigs_ve = ve.generate_signals(df)
-    assert len(sigs_ve) == len(df)
 
 
 def test_calm_range_gold_fade_and_cascade_protection():
@@ -199,109 +175,23 @@ def test_calm_range_gold_fade_and_cascade_protection():
     df = _make_ohlcv(prices)
 
     ou = OUMeanReversionStrategy(long_zscore_entry=1.65, short_zscore_entry=1.65)
-    rt = RSITrendNewsStrategy()
 
-    # In neutral news + CALM_RANGE, OU (live entry) and RSI should allow LONG fade even though close < EMA200
+    # In neutral news + CALM_RANGE, OU (live entry) should allow LONG fade even though close < EMA200
     ou_sig_neutral = ou.generate_signals(df, live_entry_only=True, news_score=0.0)
-    rt_sig_neutral = rt.generate_signals(df, news_score=0.0, sector_phase="CONSOLIDATION")
     assert int(ou_sig_neutral.iloc[-1]) == 1
-    assert int(rt_sig_neutral.iloc[-1]) == 1
 
     # Opposing bearish news MUST still veto the CALM_RANGE LONG fade
     assert int(ou.generate_signals(df, live_entry_only=True, news_score=-0.50).iloc[-1]) <= 0
-    assert int(rt.generate_signals(df, news_score=-0.50, sector_phase="CONSOLIDATION").iloc[-1]) <= 0
 
     # Verify intraday (M30/H1) timeframe config in _live_config
     assert _live_config["strategy_slots"]["ou_mean_reversion"]["timeframe"] in ("M30", "H1")
     assert _live_config["strategy_slots"]["ou_mean_reversion"]["stock_timeframe"] == "H1"
-    assert _live_config["strategy_slots"]["rsi_trend_news"]["timeframe"] in ("M30", "H1")
-    assert _live_config["strategy_slots"]["rsi_trend_news"]["stock_timeframe"] == "H1"
-
-
-def test_gold_news_sentiment_disabled_and_volume_ou_climax_enabled():
-    # Gold news sentiment trading must be paused (US_STOCKS only)
-    ns_slot = _live_config["strategy_slots"]["news_sentiment_momentum"]
-    assert ns_slot["market_mode"] == "US_STOCKS"
-    assert "XAUUSD" not in ns_slot["symbols"]
-
-    # Volume Exhaustion + OU Climax must be routed to HIGH_VOL Book 1 on H1
-    ve_slot = _live_config["strategy_slots"]["volume_exhaustion_reversal"]
-    assert ve_slot["market_mode"] == "HIGH_VOL"
-    assert ve_slot["timeframe"] == "H1"
-    assert "XAUUSD" in ve_slot["symbols"]
-    assert "XAGUSD" in ve_slot["symbols"]
-
-    # Build calm mean-reverting Gold H1 history (oscillating around 3650)
-    t = np.arange(80)
-    base_c = 3650.0 + 4.0 * np.sin(t * 0.55)
-    df = _make_ohlcv(base_c, vol=1000.0)
-    df["open"] = np.roll(base_c, 1)
-    df.iloc[0, df.columns.get_loc("open")] = base_c[0]
-    df["high"] = np.maximum(df["open"], df["close"]) + 2.5
-    df["low"] = np.minimum(df["open"], df["close"]) - 2.5
-
-    # Case 1: 1-bar giant upside volume climax pin-bar with >=35% upper rejection wick -> SHORT (-1)
-    df_wick_short = df.copy()
-    last_idx = df_wick_short.index[-1]
-    prev_c = float(df_wick_short["close"].iloc[-2])
-    df_wick_short.loc[last_idx, "open"] = prev_c + 12.0
-    df_wick_short.loc[last_idx, "high"] = prev_c + 30.0
-    df_wick_short.loc[last_idx, "low"] = prev_c + 6.0
-    df_wick_short.loc[last_idx, "close"] = prev_c + 10.0
-    df_wick_short.loc[last_idx, "volume"] = 2500.0
-
-    ve = VolumeExhaustionReversalStrategy()
-    res_short = ve.evaluate_live_entry(df_wick_short, news_score=0.0)
-    assert res_short["signal"] == -1
-    assert res_short["setup_type"] == "WICK_CLIMAX_SHORT"
-    assert res_short["surge_mult"] >= 2.0
-    assert res_short["ou_extreme_z"] >= 1.75
-
-    # Strong bullish news veto must block the SHORT fade
-    res_short_veto = ve.evaluate_live_entry(df_wick_short, news_score=0.60)
-    assert res_short_veto["signal"] == 0
-
-    # Case 2: 2-bar downside volume flush + exhaustion reversal (non-cascade) -> LONG (+1)
-    df_2bar_long = df.copy()
-    i_climax = df_2bar_long.index[-2]
-    i_confirm = df_2bar_long.index[-1]
-    # Climax red bar from slightly above mean to -2.2 sigma below mean
-    df_2bar_long.loc[i_climax, "open"] = 3652.0
-    df_2bar_long.loc[i_climax, "high"] = 3653.0
-    df_2bar_long.loc[i_climax, "low"] = 3641.0
-    df_2bar_long.loc[i_climax, "close"] = 3642.5
-    df_2bar_long.loc[i_climax, "volume"] = 2600.0
-    # Confirmation bar fails to make a lower low and closes bullish while still below OU mean
-    df_2bar_long.loc[i_confirm, "open"] = 3642.5
-    df_2bar_long.loc[i_confirm, "low"] = 3642.0
-    df_2bar_long.loc[i_confirm, "high"] = 3648.5
-    df_2bar_long.loc[i_confirm, "close"] = 3647.5
-    df_2bar_long.loc[i_confirm, "volume"] = 1300.0
-
-    res_long = ve.evaluate_live_entry(df_2bar_long, news_score=0.0)
-    assert res_long["signal"] == 1
-    assert res_long["setup_type"] == "2BAR_EXHAUSTION_LONG"
-    assert res_long["ou_extreme_z"] <= -1.75
-
-    # Case 3: Normal volume bar (no volume surge) must NOT fire
-    df_low_vol = df_wick_short.copy()
-    df_low_vol.loc[last_idx, "volume"] = 900.0
-    assert ve.evaluate_live_entry(df_low_vol, news_score=0.0)["signal"] == 0
-
-    # Case 4: Extreme multi-horizon bear cascade must be blocked even on volume exhaustion
-    df_crash = df_2bar_long.copy()
-    df_crash.loc[i_climax, ["open", "high", "low", "close", "volume"]] = [3645.0, 3646.0, 3618.0, 3622.0, 2600.0]
-    df_crash.loc[i_confirm, ["open", "low", "high", "close", "volume"]] = [3622.0, 3621.0, 3632.0, 3629.0, 1300.0]
-    assert ve.evaluate_live_entry(df_crash, news_score=0.0)["signal"] == 0
 
 
 def test_two_book_split_fundamental_gate_and_vol_targeted_sizing():
-    # 1. Two-Book default slot split: Book 2 (Company Assets) vs Book 1 (High-Vol)
+    # 1. Two-Book default slot split: Book 2 (Company Assets: war_rig) vs Book 1 (High-Vol: ou_mean_reversion)
     assert _live_config["strategy_slots"]["war_rig"]["market_mode"] == "US_STOCKS"
-    assert _live_config["strategy_slots"]["news_sentiment_momentum"]["market_mode"] == "US_STOCKS"
     assert _live_config["strategy_slots"]["ou_mean_reversion"]["market_mode"] == "HIGH_VOL"
-    assert _live_config["strategy_slots"]["rsi_trend_news"]["market_mode"] == "HIGH_VOL"
-    assert _live_config["strategy_slots"]["volume_exhaustion_reversal"]["market_mode"] == "HIGH_VOL"
 
     # 2. HIGH_VOL mode allows Commodities, Metals, Crypto, Futures & Proxies — NEVER Forex or slow company stocks
     for hv in ("XAUUSD", "XAGUSD", "XPTUSD", "BTCUSD", "ETHUSD", "SOLUSD", "USTEC", "US500", "IBIT", "MSTR", "USO", "UNG", "TQQQ"):
@@ -455,81 +345,6 @@ def test_book2_portfolio_optimizer_methods_and_quality_exclusion():
             sentiment_override=sents,
         )
         assert abs(sum(a["target_weight_pct"] for a in r_m["allocations"]) - 100.0) < 0.1
-
-
-def test_climax_m5_snapback_strategy_and_gates():
-    reload_registries(force=True)
-    assert "climax_m5_snapback" in USER_STRATEGY_REGISTRY
-    cs_slot = _live_config["strategy_slots"]["climax_m5_snapback"]
-    assert cs_slot["market_mode"] == "HIGH_VOL"
-    assert cs_slot["timeframe"] == "M5"
-    assert STRATEGY_MAGIC_MAP["climax_m5_snapback"] == 202619
-
-    # Build 60 hours of calm H1 Gold bars + 1 giant green H1 climax bar at 04:00 UTC
-    h1_idx = pd.date_range("2026-10-07 00:00", periods=60, freq="1h", tz="UTC")
-    base = 3650.0 + 3.0 * np.sin(np.arange(60) * 0.4)
-    h1_df = pd.DataFrame({
-        "open": np.roll(base, 1),
-        "close": base,
-        "volume": np.full(60, 4000.0),
-    }, index=h1_idx)
-    h1_df.iloc[0, 0] = base[0]
-    h1_df["high"] = np.maximum(h1_df["open"], h1_df["close"]) + 2.5
-    h1_df["low"] = np.minimum(h1_df["open"], h1_df["close"]) - 2.5
-
-    # Last completed H1 bar (index -1) is a giant +32 green volume climax
-    climax_ts = h1_idx[-1]
-    h1_df.loc[climax_ts, ["open", "high", "low", "close", "volume"]] = [3650.0, 3684.0, 3649.0, 3682.0, 12000.0]
-
-    # Build 25 closed M5 bars ending with the HH:00 rejection bar of the NEXT hour
-    next_hr = climax_ts + pd.Timedelta(hours=1)
-    m5_idx = pd.date_range(end=next_hr, periods=25, freq="5min", tz="UTC")
-    m5_df = pd.DataFrame({
-        "open": np.full(25, 3678.0),
-        "high": np.full(25, 3683.0),
-        "low": np.full(25, 3676.0),
-        "close": np.full(25, 3681.0),
-        "volume": np.full(25, 900.0),
-    }, index=m5_idx)
-    # The HH:00 M5 bar pokes up then rejects RED -> triggers SHORT (-1)
-    m5_df.loc[next_hr, ["open", "high", "low", "close", "volume"]] = [3682.0, 3684.5, 3678.0, 3679.0, 1100.0]
-
-    strat = ClimaxM5SnapbackStrategy()
-    res_s = strat.evaluate_live_entry(m5_df, h1_df=h1_df, news_score=0.0)
-    assert res_s["signal"] == -1
-    assert res_s["setup_type"] == "H1_CLIMAX_M5_REJECT_SHORT"
-    assert res_s["sl_price"] > 3684.0  # Anchored beyond H1 climax high
-    assert res_s["tp_price"] < 3679.0  # 25% H1 retracement below entry
-    assert res_s["sl_pct"] > 0 and res_s["tp_pct"] > 0
-
-    # If the HH:00 M5 bar closes GREEN (continuation, no rejection), must NOT fire
-    m5_cont = m5_df.copy()
-    m5_cont.loc[next_hr, ["open", "close"]] = [3682.0, 3685.0]
-    assert strat.evaluate_live_entry(m5_cont, h1_df=h1_df, news_score=0.0)["signal"] == 0
-
-    # If the last closed M5 bar is :05 (not :00), must NOT fire
-    m5_late = m5_df.copy()
-    m5_late.index = m5_late.index + pd.Timedelta(minutes=5)
-    assert strat.evaluate_live_entry(m5_late, h1_df=h1_df, news_score=0.0)["signal"] == 0
-
-    # Strong bullish news veto (>= 0.50) blocks SHORT fade
-    assert strat.evaluate_live_entry(m5_df, h1_df=h1_df, news_score=0.65)["signal"] == 0
-
-    # Symmetric LONG case: giant red H1 flush + HH:00 GREEN M5 rejection -> LONG (+1)
-    h1_long = h1_df.copy()
-    h1_long.loc[climax_ts, ["open", "high", "low", "close", "volume"]] = [3650.0, 3651.0, 3616.0, 3618.0, 12000.0]
-    m5_long = m5_df.copy()
-    m5_long.loc[next_hr, ["open", "high", "low", "close", "volume"]] = [3618.0, 3622.0, 3615.5, 3621.0, 1100.0]
-    res_l = strat.evaluate_live_entry(m5_long, h1_df=h1_long, news_score=0.0)
-    assert res_l["signal"] == 1
-    assert res_l["setup_type"] == "H1_CLIMAX_M5_REJECT_LONG"
-    assert res_l["sl_price"] < 3616.0
-    assert res_l["tp_price"] > 3621.0
-
-    # Regime gate allows M5 snapback on normal BULL/BEAR but blocks on real DB news_shock
-    cfg_r = {"enable_regime_routing": True}
-    assert _check_regime_routing_gate("climax_m5_snapback", "OPEN_SHORT", {"regime_mode": "BULL", "news_shock": False}, cfg_r) is None
-    assert _check_regime_routing_gate("climax_m5_snapback", "OPEN_SHORT", {"regime_mode": "NEWS_SHOCK", "news_shock": True, "news_score": 0.8}, cfg_r) is not None
 
 
 def test_fresh_bar_window_swing_sl_breathing_trail_and_zombie_guard():

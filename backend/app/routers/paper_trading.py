@@ -46,6 +46,12 @@ class PaperConfigUpdate(BaseModel):
     max_positions_per_sector: Optional[int] = None
     max_sector_exposure_pct: Optional[float] = None
     min_conviction_score: Optional[float] = None
+    risk_per_trade_pct: Optional[float] = None
+    max_position_equity_pct: Optional[float] = None
+    max_adv_pct: Optional[float] = None
+    risk_appetite: Optional[str] = None
+    macro_gate_mode: Optional[str] = None
+    throttle_level: Optional[int] = None
 
 class ClosePositionPayload(BaseModel):
     ticker: Optional[str] = None

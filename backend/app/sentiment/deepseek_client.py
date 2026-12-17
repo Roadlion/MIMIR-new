@@ -464,6 +464,8 @@ SUMMARY: {summary}"""
             "earnings", "eps", "revenue", "guidance", "fda", "approval", "phase 3", "contract", "awarded",
             "patent", "merger", "acquisition", "buyout", "takeover", "restructuring", "layoffs", "buyback",
             "capex", "capital expenditure", "datacenter", "supply shortage", "bottleneck", "outage", "fire",
+            # SEC 8-K Filings
+            "8-k", "item 1.", "item 2.", "item 5.", "item 7.", "item 8.", "definitive agreement", "material", "bankruptcy",
             # Macro & Regulatory Catalysts
             "tariff", "tariffs", "sanction", "sanctions", "embargo", "trade war", "fed", "fomc", "rate cut",
             "rate hike", "cpi", "inflation", "opec", "production cut", "war", "conflict", "geopolitics",
@@ -669,10 +671,16 @@ SUMMARY: {summary}"""
                 if asset["magnitude"] not in ["HIGH", "MEDIUM", "LOW"]:
                     asset["magnitude"] = "MEDIUM"
 
-                # Ensure policy_signal is only set for central banks
+                # Ensure policy_signal is only set for central banks (case-insensitive alias check)
                 if asset.get("policy_signal"):
-                    central_banks = ["Federal Reserve", "ECB", "BOJ", "PBOC", "BOE"]
-                    if asset.get("asset_name") not in central_banks:
+                    cb_aliases = {
+                        "federal reserve", "fed", "fomc",
+                        "ecb", "european central bank",
+                        "boj", "bank of japan",
+                        "pboc", "people's bank of china",
+                        "boe", "bank of england",
+                    }
+                    if str(asset.get("asset_name", "")).strip().lower() not in cb_aliases:
                         asset["policy_signal"] = None
 
                 # For commodities, force country/region to null

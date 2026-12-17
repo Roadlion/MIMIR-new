@@ -225,9 +225,17 @@ def main():
     cur = conn.cursor()
     
     try:
-        cur.execute(f"ALTER TABLE {settings.mimir_schema}.mimir_social_chatter ADD COLUMN IF NOT EXISTS content_hash VARCHAR(32)")
-        conn.commit()
+        cur.execute("""
+            SELECT 1 FROM information_schema.columns
+            WHERE table_schema = %s
+              AND table_name = 'mimir_social_chatter'
+              AND column_name = 'content_hash'
+        """, (settings.mimir_schema,))
+        if cur.fetchone() is None:
+            cur.execute(f"ALTER TABLE {settings.mimir_schema}.mimir_social_chatter ADD COLUMN IF NOT EXISTS content_hash VARCHAR(32)")
+            conn.commit()
     except Exception as db_err:
+        conn.rollback()
         print(f"Note: Could not run ALTER TABLE: {db_err}")
 
     # Gather existing content hashes

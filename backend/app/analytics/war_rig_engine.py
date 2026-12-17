@@ -59,7 +59,7 @@ except ImportError:
 settings = get_settings()
 logger = logging.getLogger(__name__)
 
-WAR_RIG_CONVICTION_THRESHOLD = 75.0
+WAR_RIG_CONVICTION_THRESHOLD = 78.0
 MINIMUM_RR_RATIO = 2.50
 
 
@@ -116,8 +116,8 @@ def calculate_war_rig_execution_bounds(
     """
     Computes institutional asymmetric execution bounds:
     - Trigger: Last close
-    - Stop Loss: 1.5x ATR downside (tight invalidation, 4.0% - 6.5%)
-    - Target: 3.0x ATR upside (home run projection, 12.0% - 25.0%)
+    - Stop Loss: 1.35x ATR downside (tight invalidation, 3.0% - 5.5%)
+    - Target: 2.5x ATR upside (realistic swing projection, 8.0% - 16.0%)
     - Guaranteed minimum R/R >= 2.5:1
     Returns: (trigger_price, target_price, stop_loss, risk_reward_ratio)
     """
@@ -141,9 +141,9 @@ def calculate_war_rig_execution_bounds(
     if math.isnan(atr) or atr <= 0:
         atr = last_close * 0.03
 
-    # Institutional Asymmetry: 1.5x ATR SL, 3.0x ATR TP
-    sl_dist = max(0.038 * last_close, min(0.065 * last_close, 1.5 * atr))
-    tp_dist = max(0.120 * last_close, min(0.250 * last_close, 3.0 * atr))
+    # Institutional Asymmetry: 1.35x ATR SL (3.0%-5.5%), 2.5x ATR TP (8.0%-16.0%)
+    sl_dist = max(0.030 * last_close, min(0.055 * last_close, 1.35 * atr))
+    tp_dist = max(0.080 * last_close, min(0.160 * last_close, 2.5 * atr))
     tp_dist = max(tp_dist, sl_dist * MINIMUM_RR_RATIO)
 
     stop_loss = round(last_close - sl_dist, 2)
@@ -151,6 +151,122 @@ def calculate_war_rig_execution_bounds(
     rr = round((target_price - last_close) / max(0.01, (last_close - stop_loss)), 2)
 
     return round(last_close, 2), target_price, stop_loss, rr
+
+
+def calculate_ihmr(
+    cur,
+    ticker: str,
+    eval_date: date,
+    current_price: float
+) -> Tuple[float, float, float, str, str]:
+    """
+    P2 Track 5: Implied vs Historical Move Ratio (IHMR) Pre-Earnings Volatility Filter.
+    Calculates the ratio of market-implied earnings move to actual realized historical moves:
+        IHMR = Implied Move % / Historical Realized Move %
+    - IHMR > 1.40: IV_CRUSH_HAZARD (Retail hype over-pricing catalyst; route to credit spreads)
+    - 0.80 <= IHMR <= 1.15: UNDERPRICED_CATALYST (Asymmetric pre-earnings runner)
+    - Returns (ihmr, implied_move_pct, hist_move_pct, status, recommendation).
+    """
+    clean_ticker = ticker.strip().upper()
+    hist_move_pct = 4.5
+    try:
+        # 1. Historical Realized 1-Day Earnings Moves (up to last 4 prints)
+        cur.execute(f"""
+            SELECT earnings_date
+            FROM {settings.mimir_schema}.mimir_earnings_calendar
+            WHERE ticker = %s AND earnings_date < %s
+            ORDER BY earnings_date DESC
+            LIMIT 4
+        """, (clean_ticker, eval_date))
+        past_dates = [r[0] for r in cur.fetchall()]
+
+        hist_moves = []
+        for ed in past_dates:
+            cur.execute(f"""
+                SELECT date, close
+                FROM {settings.mimir_schema}.v_mimir_daily_ohlcv
+                WHERE ticker = %s AND date >= %s - INTERVAL '4 days' AND date <= %s + INTERVAL '4 days'
+                ORDER BY date ASC
+                LIMIT 6
+            """, (clean_ticker, ed, ed))
+            p_rows = cur.fetchall()
+            if len(p_rows) >= 2:
+                ed_date = ed.date() if hasattr(ed, "date") else ed
+                before_rows = []
+                after_rows = []
+                for r in p_rows:
+                    r_date = r["date"] if isinstance(r, dict) else r[0]
+                    r_close = r["close"] if isinstance(r, dict) else r[1]
+                    if hasattr(r_date, "date"):
+                        r_date = r_date.date()
+                    if r_date <= ed_date:
+                        before_rows.append(float(r_close))
+                    else:
+                        after_rows.append(float(r_close))
+                if before_rows and after_rows and before_rows[-1] > 0:
+                    c1 = before_rows[-1]
+                    c2 = after_rows[0]
+                    hist_moves.append(abs(c2 - c1) / c1 * 100.0)
+                elif not after_rows and len(before_rows) >= 2 and before_rows[0] > 0:
+                    hist_moves.append(abs(before_rows[-1] - before_rows[0]) / before_rows[0] * 100.0)
+
+        if hist_moves:
+            hist_move_pct = sum(hist_moves) / len(hist_moves)
+        hist_move_pct = max(1.5, hist_move_pct)
+    except Exception as e:
+        logger.warning(f"[WAR_RIG IHMR] Error fetching historical moves for {clean_ticker}: {e}")
+
+    # 2. Implied Move from Options Chain or ATR Proxy
+    implied_move_pct = 5.0
+    try:
+        from .options_data import get_options_service
+        svc = get_options_service()
+        chain = svc.fetch_chain(clean_ticker)
+        if chain and chain.calls and chain.puts and current_price > 0:
+            if isinstance(chain.calls, dict):
+                valid_exps = sorted([exp for exp in chain.calls.keys() if exp >= eval_date]) or sorted(chain.calls.keys())
+                target_exp = valid_exps[0] if valid_exps else None
+                call_list = chain.calls.get(target_exp, []) if target_exp is not None else []
+                put_list = chain.puts.get(target_exp, []) if (target_exp is not None and isinstance(chain.puts, dict)) else []
+            else:
+                call_list = list(chain.calls)
+                put_list = list(chain.puts)
+
+            if call_list and put_list:
+                atm_call = min(call_list, key=lambda c: abs(c.strike - current_price))
+                atm_put = min(put_list, key=lambda p: abs(p.strike - current_price))
+                p_call = (atm_call.bid + atm_call.ask) / 2.0 if (atm_call.bid + atm_call.ask) > 0 else (getattr(atm_call, "mid", 0.0) or getattr(atm_call, "last", 0.0) or getattr(atm_call, "last_price", 0.0))
+                p_put = (atm_put.bid + atm_put.ask) / 2.0 if (atm_put.bid + atm_put.ask) > 0 else (getattr(atm_put, "mid", 0.0) or getattr(atm_put, "last", 0.0) or getattr(atm_put, "last_price", 0.0))
+                if p_call > 0 and p_put > 0:
+                    implied_move_pct = ((p_call + p_put) / current_price) * 100.0
+    except Exception:
+        # Fallback to 14-day ATR proxy
+        try:
+            cur.execute(f"""
+                SELECT high, low, close FROM {settings.mimir_schema}.v_mimir_daily_ohlcv
+                WHERE ticker = %s ORDER BY date DESC LIMIT 15
+            """, (clean_ticker,))
+            rows = cur.fetchall()
+            if len(rows) >= 5 and current_price > 0:
+                trs = [max(float(r[0]) - float(r[1]), abs(float(r[0]) - float(rows[i+1][2]))) for i, r in enumerate(rows[:-1])]
+                atr_pct = (sum(trs) / len(trs) / current_price) * 100.0
+                implied_move_pct = atr_pct * 1.5
+        except Exception:
+            pass
+
+    ihmr = implied_move_pct / hist_move_pct if hist_move_pct > 0 else 1.0
+
+    if ihmr > 1.40:
+        status = "IV_CRUSH_HAZARD"
+        rec = "RECOMMEND_NITROUS_MODE_B_CREDIT_SPREAD"
+    elif 0.80 <= ihmr <= 1.15:
+        status = "UNDERPRICED_CATALYST"
+        rec = "ASYMMETRIC_UNDERPRICED_CATALYST"
+    else:
+        status = "NORMAL_VOLATILITY"
+        rec = "STANDARD_EXECUTION"
+
+    return round(ihmr, 2), round(implied_move_pct, 2), round(hist_move_pct, 2), status, rec
 
 
 class WarRigEngine:
@@ -232,21 +348,34 @@ class WarRigEngine:
                     details["sector_thesis"] += f" (+{stock_5d:.1f}% Ticker Leader Outperformance)"
 
             # Catalyst Overdrive Safety Floor (Idiosyncratic Alpha Protection)
-            # If the ticker has an impending Tier 1 Pre-Earnings Beat (2-14d),
-            # ensure minor tracking noise doesn't zero out idiosyncratic alpha (guarantees 15.0 pts if rs_5d > -2.5%)
+            # Only protect Cylinder 1 when impending Pre-Earnings (2-14d) has positive 7d sentiment (>= +0.15)
+            # or strong fundamental EPS growth (> 10%), preventing zero-news earnings from inflating conviction.
             if score < 15.0 and rs_5d > -2.5:
                 try:
                     c_cur = db.cursor()
                     c_cur.execute(f"""
-                        SELECT 1 FROM {settings.mimir_schema}.mimir_earnings_calendar
-                        WHERE ticker = %s 
-                          AND earnings_date >= %s + INTERVAL '2 days'
-                          AND earnings_date <= %s + INTERVAL '14 days'
+                        SELECT 1 FROM {settings.mimir_schema}.mimir_earnings_calendar ec
+                        LEFT JOIN {settings.mimir_schema}.mimir_asset_fundamentals af ON ec.ticker = af.ticker
+                        WHERE ec.ticker = %s 
+                          AND ec.earnings_date >= %s + INTERVAL '2 days'
+                          AND ec.earnings_date <= %s + INTERVAL '14 days'
+                          AND (
+                              COALESCE(af.eps_growth, 0) > 0.10
+                              OR EXISTS (
+                                  SELECT 1 FROM {settings.mimir_schema}.mimir_sentiment_impacts si
+                                  JOIN {settings.mimir_schema}.mimir_raw_articles a ON si.article_id = a.id
+                                  WHERE si.ticker = ec.ticker
+                                    AND (a.published_ts AT TIME ZONE 'UTC')::date >= %s - INTERVAL '7 days'
+                                    AND (a.published_ts AT TIME ZONE 'UTC')::date <= %s
+                                  GROUP BY si.ticker
+                                  HAVING AVG(si.sentiment_score) >= 0.15
+                              )
+                          )
                         LIMIT 1
-                    """, (ticker.strip().upper(), eval_date, eval_date))
+                    """, (ticker.strip().upper(), eval_date, eval_date, eval_date, eval_date))
                     if c_cur.fetchone():
                         score = 15.0
-                        details["sector_thesis"] += " (Catalyst Overdrive: Pre-Earnings Alpha Floor 15pts Applied)"
+                        details["sector_thesis"] += " (Catalyst Overdrive: Confirmed Pre-Earnings Alpha Floor 15pts)"
                     c_cur.close()
                 except Exception:
                     try:
@@ -368,6 +497,12 @@ class WarRigEngine:
                 valuation = str(fund_row[2]) if fund_row and fund_row[2] is not None else "FAIRLY_VALUED"
 
                 # Turbo A Score Calculation:
+                # Require real confirmation (7d avg sentiment >= 0.15 with articles, or EPS growth > 10%).
+                # Unconfirmed calendar-only entries are capped and cannot fire Turbo A standalone.
+                has_sent_confirm = (art_count > 0 and avg_sent >= 0.15)
+                has_eps_confirm = (eps_growth is not None and eps_growth > 0.10)
+                has_pre_earnings_confirm = has_sent_confirm or has_eps_confirm
+
                 # Base for entering the sweet spot window
                 if 3 <= days_until <= 10:
                     turbo_a_score = 18.0
@@ -389,7 +524,23 @@ class WarRigEngine:
                 if valuation != "OVERVALUED":
                     turbo_a_score += 2.0
 
-                details["turbo_a_active"] = True
+                # P2 Track 5: Evaluate IHMR Pre-Earnings Filter
+                curr_p = float(df_prices['close'].iloc[-1]) if df_prices is not None and not df_prices.empty else 100.0
+                ihmr, implied_pct, hist_pct, ihmr_status, ihmr_rec = calculate_ihmr(cur, ticker, eval_date, curr_p)
+
+                if ihmr_status == "IV_CRUSH_HAZARD":
+                    # Severe retail volatility bubble: penalize equity long momentum to prevent IV crush trap
+                    turbo_a_score = max(6.0, turbo_a_score - 10.0)
+                    logger.info(f"[WAR_RIG IHMR] {ticker} flagged as IV_CRUSH_HAZARD (IHMR={ihmr:.2f}). Long equity penalized.")
+                elif ihmr_status == "UNDERPRICED_CATALYST" and has_pre_earnings_confirm:
+                    # Options market is sleeping on confirmed catalyst: award underpriced catalyst bonus
+                    turbo_a_score = min(38.0, turbo_a_score + 8.0)
+                    logger.info(f"[WAR_RIG IHMR] {ticker} awarded UNDERPRICED_CATALYST bonus (IHMR={ihmr:.2f}).")
+
+                if not has_pre_earnings_confirm:
+                    turbo_a_score = min(turbo_a_score, 8.0)
+
+                details["turbo_a_active"] = bool(has_pre_earnings_confirm)
                 details["pre_earnings"] = {
                     "earnings_date": earn_date.strftime('%Y-%m-%d'),
                     "earnings_time": earn_time or "TNS",
@@ -397,7 +548,12 @@ class WarRigEngine:
                     "avg_sentiment": round(avg_sent, 2),
                     "confidence": round(avg_conf, 2),
                     "eps_growth": eps_growth,
-                    "valuation": valuation
+                    "valuation": valuation,
+                    "ihmr": ihmr,
+                    "implied_move_pct": implied_pct,
+                    "historical_move_pct": hist_pct,
+                    "ihmr_status": ihmr_status,
+                    "nitrous_directive": ihmr_rec
                 }
 
             # ── TURBO B: Supply Chain Spillover & High-Magnitude News ────────
@@ -550,10 +706,13 @@ class WarRigEngine:
             elif active_count == 1:
                 details["twin_turbo_synergy"] = False
                 # Standalone Overdrive Scaling:
-                # If a single chamber is firing with top-tier conviction, scale it up to 38.0 pts
-                # so that monster setups (like pre-earnings beats with +1,300% EPS) reach conviction threshold
+                # If a single chamber is firing with top-tier conviction, scale it up (up to 42.0 pts when >= 28)
+                # so monster single-catalyst setups reach conviction threshold cleanly
                 single_score = max(turbo_a_score, turbo_b_score, turbo_c_score)
-                total_cylinder_2 = min(38.0, single_score * 1.25)
+                if single_score >= 28.0:
+                    total_cylinder_2 = min(42.0, single_score * 1.30)
+                else:
+                    total_cylinder_2 = min(38.0, single_score * 1.25)
             else:
                 details["twin_turbo_synergy"] = False
                 total_cylinder_2 = 0.0
@@ -719,7 +878,7 @@ class WarRigEngine:
         downside_pct = round((1.0 - (stop_loss / trigger_price)) * 100.0, 1)
 
         # HARD ASYMMETRY GATEKEEPER
-        is_asymmetric = (rr_ratio >= MINIMUM_RR_RATIO) and (upside_pct >= 10.0)
+        is_asymmetric = (rr_ratio >= MINIMUM_RR_RATIO) and (upside_pct >= 7.5)
 
         details = {
             "current_price": trigger_price,
@@ -767,6 +926,11 @@ class WarRigEngine:
         # Fetch historical daily prices strictly <= as_of_date
         df_prices = get_ticker_historical_prices(ticker, as_of_date=as_of_date, days=90, conn=db)
         if df_prices.empty or len(df_prices) < 20:
+            return None
+
+        # Institutional Price Floor: Reject sub-$5 penny stocks across ALL universe sources
+        last_close = float(df_prices["close"].iloc[-1])
+        if last_close < 5.0:
             return None
 
         # Cylinder 1: Macro & Sector Inflow (Max 25 pts)
@@ -919,14 +1083,20 @@ def run_war_rig_scan(conn=None, top_n: int = 10) -> List[Dict[str, Any]]:
         # Universe assembly: active tickers with upcoming earnings, recent catalysts, or top liquidity
         candidate_tickers = set([t.strip().upper() for t in DEFAULT_TICKERS if t])
 
-        # 1. Add top institutional liquid equities from daily OHLCV (dollar volume >= $25M)
+        # 1. Add top institutional liquid equities (Track 4: >= $50M daily dollar volume)
         try:
+            # Tier 1: Core Liquid Equities (>= $50M daily dollar volume to eliminate wide broker spreads)
             cur.execute(f"""
+                WITH daily_bars AS (
+                    SELECT ticker, AVG(close) AS close, SUM(volume) AS volume
+                    FROM {settings.mimir_schema}.mimir_hourly_ohlcv
+                    WHERE timestamp >= NOW() - INTERVAL '5 days'
+                    GROUP BY ticker, timestamp::date
+                )
                 SELECT DISTINCT ticker
-                FROM {settings.mimir_schema}.v_mimir_daily_ohlcv
-                WHERE date >= CURRENT_DATE - INTERVAL '4 days'
-                  AND close >= 5.0
-                  AND (close * volume) >= 25000000
+                FROM daily_bars
+                WHERE close >= 5.0
+                  AND (close * volume) >= 50000000
                 LIMIT 100
             """)
             for r in cur.fetchall():
@@ -1004,7 +1174,11 @@ def run_war_rig_scan(conn=None, top_n: int = 10) -> List[Dict[str, Any]]:
                 pass
             logger.warning(f"[WAR_RIG] Catalyst velocity candidate query error: {v_err}")
 
-        logger.info(f"[WAR_RIG] Scanning universe of {len(candidate_tickers)} candidates through the unified crankshaft...")
+        # Purge toxic illiquid symbols, crypto, OTC, and foreign assets
+        candidate_tickers = {t for t in candidate_tickers if is_us_stock(t)}
+        logger.info(f"[WAR_RIG] Scanning filtered universe of {len(candidate_tickers)} liquid US candidates through the unified crankshaft...")
+        if close_conn:
+            conn.commit()
 
         for ticker in candidate_tickers:
             # Check duplicate signals in last 24 hours
@@ -1016,9 +1190,14 @@ def run_war_rig_scan(conn=None, top_n: int = 10) -> List[Dict[str, Any]]:
                 LIMIT 1
             """, (ticker,))
             if cur.fetchone():
+                if close_conn:
+                    conn.commit()
                 continue
 
             sig = war_rig.evaluate_war_rig_candidate(ticker, conn=conn)
+            if close_conn and not sig:
+                # Release read locks promptly between tickers instead of holding one 10-minute transaction
+                conn.commit()
             if sig:
                 # Insert into database
                 cur.execute(f"""

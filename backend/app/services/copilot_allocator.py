@@ -280,8 +280,13 @@ def evaluate_signal_for_user(user: Dict[str, Any], signal: Dict[str, Any], conn=
     if stop_loss is not None:
         stop_loss = float(stop_loss)
     else:
-        # Default stop loss 3.0% below entry if not provided
-        stop_loss = round(entry_price * 0.97, 2)
+        # Dynamic ATR-based stop loss calculation (2.5x ATR14)
+        try:
+            from ..analytics.paper_trader import get_ticker_atr_bounds
+            sl_pct, _ = get_ticker_atr_bounds(ticker, entry_price)
+            stop_loss = round(entry_price * (1.0 - (sl_pct / 100.0)), 2)
+        except Exception:
+            stop_loss = round(entry_price * 0.95, 2)
 
     stop_distance = abs(entry_price - stop_loss)
     if stop_distance <= 0:
@@ -302,7 +307,7 @@ def evaluate_signal_for_user(user: Dict[str, Any], signal: Dict[str, Any], conn=
     sector = signal.get("sector")
     if not sector:
         tw = get_ticker_sector_tailwinds(ticker, conn=conn)
-        sector = tw.get("sector") or "UNKNOWN"
+        sector = tw.get("sector_name") or tw.get("sector") or "General"
 
     total_equity = portfolio_state["total_equity"]
     dry_powder = portfolio_state["dry_powder"]
@@ -473,7 +478,7 @@ def record_user_buy(
         # Resolve sector if None
         if not sector:
             tw = get_ticker_sector_tailwinds(ticker, conn=conn)
-            sector = tw.get("sector") or "UNKNOWN"
+            sector = tw.get("sector_name") or tw.get("sector") or "General"
 
         # 1. Deduct dry powder
         new_dry_powder = round(dry_powder - total_cost, 2)
@@ -646,14 +651,15 @@ def dispatch_copilot_signals(signal: Dict[str, Any], signal_id: Optional[int] = 
                 eval_res["user_id"] = user["id"]
                 eval_res["username"] = user["username"]
 
-                # Send Discord alert
+                # Send Discord alert (firewalled to account's dedicated webhook or admin)
                 sent = send_copilot_buy_alert(user=user, eval_result=eval_res)
                 eval_res["discord_sent"] = sent
                 dispatched.append(eval_res)
+                status_note = " (Discord alert sent)" if sent else " (Discord alert suppressed/no webhook)"
                 logger.info(
                     f"[COPILOT] Dispatched personalized alert for {user['username']}: "
                     f"BUY {eval_res['shares']} {signal['ticker']} @ ${eval_res['entry_price']} "
-                    f"(Cost: ${eval_res['estimated_cost']}, Rem. Dry Powder: ${eval_res['dry_powder_after']})"
+                    f"(Cost: ${eval_res['estimated_cost']}, Rem. Dry Powder: ${eval_res['dry_powder_after']}){status_note}"
                 )
             else:
                 logger.info(
@@ -663,4 +669,72 @@ def dispatch_copilot_signals(signal: Dict[str, Any], signal_id: Optional[int] = 
             logger.error(f"[COPILOT] Error dispatching to user {user.get('id')}: {e}")
 
     return dispatched
+
+
+def set_user_dry_powder(
+    user_id: int,
+    amount: float,
+    mode: str = "set",
+    conn=None,
+) -> Dict[str, Any]:
+    """
+    Updates a user's unallocated cash (dry_powder) and recalculates total_budget
+    as (invested_holdings_value + dry_powder). Supports mode='set', 'add', or 'withdraw'.
+    """
+    mode_norm = (mode or "set").strip().lower()
+    if mode_norm not in ("set", "add", "withdraw"):
+        raise ValueError(f"Invalid dry powder mode '{mode}'. Use set, add, or withdraw.")
+
+    amt = float(amount)
+    if amt < 0 and mode_norm != "set":
+        raise ValueError("Adjustment amount must be non-negative for add/withdraw.")
+
+    close_conn = False
+    if conn is None:
+        conn = get_db_connection()
+        close_conn = True
+
+    cur = conn.cursor()
+    try:
+        cur.execute(f"SELECT dry_powder FROM {_SCHEMA}.mimir_users WHERE id = %s", (user_id,))
+        row = cur.fetchone()
+        if not row:
+            raise ValueError(f"User {user_id} not found.")
+
+        prev_dp = float((row["dry_powder"] if isinstance(row, dict) else row[0]) or 0.0)
+        if mode_norm == "set":
+            new_dp = round(amt, 2)
+        elif mode_norm == "add":
+            new_dp = round(prev_dp + amt, 2)
+        else:
+            new_dp = round(prev_dp - amt, 2)
+
+        if new_dp < 0:
+            raise ValueError(f"Resulting dry powder cannot be negative (${new_dp:,.2f}). Current: ${prev_dp:,.2f}.")
+
+        state = get_user_portfolio_state(user_id, conn=conn)
+        holdings_val = float(state.get("invested_value") or 0.0)
+        computed_budget = round(holdings_val + new_dp, 2)
+
+        cur.execute(f"""
+            UPDATE {_SCHEMA}.mimir_users
+            SET dry_powder = %s,
+                total_budget = %s
+            WHERE id = %s
+        """, (new_dp, computed_budget, user_id))
+        conn.commit()
+        return {
+            "user_id": user_id,
+            "previous_dry_powder": prev_dp,
+            "dry_powder": new_dp,
+            "holdings_value": round(holdings_val, 2),
+            "total_budget": computed_budget,
+        }
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        cur.close()
+        if close_conn:
+            conn.close()
 

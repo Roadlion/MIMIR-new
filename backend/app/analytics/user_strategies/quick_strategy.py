@@ -75,7 +75,11 @@ class IndicatorHelper:
     def atr(self, period: int = 14) -> pd.Series:
         key = f"atr_{period}"
         if key not in self._cache:
-            self._cache[key] = compute_atr(self.high, self.low, self.close, period=period)
+            ohlc_df = pd.DataFrame(
+                {"high": self.high, "low": self.low, "close": self.close},
+                index=self._df.index,
+            )
+            self._cache[key] = compute_atr(ohlc_df, period=period)
         return self._cache[key]
 
     def bollinger(self, period: int = 20, num_std: float = 2.0) -> Tuple[pd.Series, pd.Series, pd.Series, pd.Series]:
@@ -106,7 +110,8 @@ class IndicatorHelper:
         """Rolling Ornstein-Uhlenbeck z-score."""
         key = f"ou_zscore_{lookback}"
         if key not in self._cache:
-            df_feat = compute_ou_features(self.close, window=lookback)
+            close_df = pd.DataFrame({"close": self.close}, index=self._df.index)
+            df_feat = compute_ou_features(close_df, lookback=lookback)
             self._cache[key] = df_feat["ou_zscore"]
         return self._cache[key]
 

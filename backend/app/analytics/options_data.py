@@ -4,6 +4,7 @@ import threading
 import yfinance as yf
 import pandas as pd
 from abc import ABC, abstractmethod
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import date, datetime
 from typing import List, Dict, Optional, Tuple
@@ -73,6 +74,16 @@ class OptionsDataProvider(ABC):
     @abstractmethod
     def get_expirations(self, ticker: str) -> List[date]:
         pass
+
+    def fetch_targeted_chain(
+        self,
+        ticker: str,
+        target_days_list: Optional[List[int]] = None,
+        earnings_date: Optional[date] = None,
+        underlying_price: Optional[float] = None
+    ) -> OptionsChain:
+        """Fetch options chain for targeted expirations; defaults to full chain."""
+        return self.fetch_chain(ticker)
 
 
 class YFinanceOptionsProvider(OptionsDataProvider):
@@ -190,6 +201,87 @@ class YFinanceOptionsProvider(OptionsDataProvider):
             print(f"[CASINO_OPTIONS] Error fetching chain for {ticker}: {e}")
             raise
 
+    def fetch_targeted_chain(
+        self,
+        ticker: str,
+        target_days_list: Optional[List[int]] = None,
+        earnings_date: Optional[date] = None,
+        underlying_price: Optional[float] = None
+    ) -> OptionsChain:
+        """Fetch only the 1-2 needed expirations instead of the entire expiration calendar."""
+        try:
+            session = _get_yf_session()
+            t = yf.Ticker(ticker, session=session) if session else yf.Ticker(ticker)
+            underlying = (
+                float(underlying_price)
+                if (underlying_price is not None and underlying_price > 0)
+                else self.fetch_underlying_price(ticker)
+            )
+            str_dates = t.options
+            if not str_dates:
+                raise ValueError(f"No options expirations available for {ticker}")
+
+            today = date.today()
+            parsed = []
+            for d_str in str_dates:
+                try:
+                    exp_dt = datetime.strptime(d_str, '%Y-%m-%d').date()
+                    if exp_dt > today:
+                        parsed.append((exp_dt, d_str))
+                except Exception:
+                    continue
+
+            if not parsed:
+                raise ValueError(f"No future options expirations available for {ticker}")
+
+            parsed.sort(key=lambda item: item[0])
+            selected: Dict[date, str] = {}
+
+            if earnings_date and earnings_date >= today:
+                post_earnings = [item for item in parsed if item[0] >= earnings_date]
+                if post_earnings:
+                    selected[post_earnings[0][0]] = post_earnings[0][1]
+
+            for td in (target_days_list or [21, 28]):
+                best_exp, best_str = min(parsed, key=lambda item: abs((item[0] - today).days - td))
+                selected[best_exp] = best_str
+
+            def _fetch_one(item: Tuple[date, str]):
+                exp_dt, d_str = item
+                dte = (exp_dt - today).days
+                local_sess = _get_yf_session()
+                local_ticker = yf.Ticker(ticker, session=local_sess) if local_sess else yf.Ticker(ticker)
+                chain = local_ticker.option_chain(d_str)
+                exp_calls = [self._row_to_contract(r.to_dict(), dte) for _, r in chain.calls.iterrows()]
+                exp_puts = [self._row_to_contract(r.to_dict(), dte) for _, r in chain.puts.iterrows()]
+                return exp_dt, exp_calls, exp_puts
+
+            calls: Dict[date, List[OptionContract]] = {}
+            puts: Dict[date, List[OptionContract]] = {}
+            items = list(selected.items())
+
+            if len(items) == 1:
+                exp_dt, exp_calls, exp_puts = _fetch_one(items[0])
+                calls[exp_dt] = exp_calls
+                puts[exp_dt] = exp_puts
+            else:
+                with ThreadPoolExecutor(max_workers=min(len(items), 3)) as executor:
+                    for exp_dt, exp_calls, exp_puts in executor.map(_fetch_one, items):
+                        calls[exp_dt] = exp_calls
+                        puts[exp_dt] = exp_puts
+
+            return OptionsChain(
+                ticker=ticker,
+                underlying_price=underlying,
+                expirations=sorted(selected.keys()),
+                calls=calls,
+                puts=puts,
+                fetched_at=datetime.now()
+            )
+        except Exception as e:
+            print(f"[CASINO_OPTIONS] Error fetching targeted chain for {ticker}: {e}")
+            raise
+
 
 class SyntheticOptionsProvider(OptionsDataProvider):
     DEFAULT_PRICES: Dict[str, float] = {
@@ -265,6 +357,7 @@ class OptionsDataService:
     def __init__(self, providers: List[OptionsDataProvider]):
         self.providers = providers
         self._cache_chain: Dict[str, Tuple[OptionsChain, float]] = {}
+        self._cache_targeted: Dict[Tuple, Tuple[OptionsChain, float]] = {}
         self._lock = threading.Lock()
         self._ttl_seconds = 300  # 5 minutes
 
@@ -287,6 +380,44 @@ class OptionsDataService:
                 print(f"[CASINO_OPTIONS] Provider {provider.__class__.__name__} failed for chain {ticker}: {e}")
                 
         raise Exception(f"All providers failed to fetch chain for {ticker}")
+
+    def fetch_targeted_chain(
+        self,
+        ticker: str,
+        target_days_list: Optional[List[int]] = None,
+        earnings_date: Optional[date] = None,
+        underlying_price: Optional[float] = None
+    ) -> OptionsChain:
+        """Return full cached chain if warm, otherwise fetch only targeted expirations."""
+        target_key = tuple(sorted(set(target_days_list or [21, 28])))
+        cache_key = (ticker.upper(), target_key, earnings_date)
+
+        with self._lock:
+            now = time.time()
+            if ticker in self._cache_chain:
+                chain, timestamp = self._cache_chain[ticker]
+                if now - timestamp < self._ttl_seconds:
+                    return chain
+            if cache_key in self._cache_targeted:
+                chain, timestamp = self._cache_targeted[cache_key]
+                if now - timestamp < self._ttl_seconds:
+                    return chain
+
+        for provider in self.providers:
+            try:
+                chain = provider.fetch_targeted_chain(
+                    ticker,
+                    target_days_list=list(target_key),
+                    earnings_date=earnings_date,
+                    underlying_price=underlying_price
+                )
+                with self._lock:
+                    self._cache_targeted[cache_key] = (chain, time.time())
+                return chain
+            except Exception as e:
+                print(f"[CASINO_OPTIONS] Provider {provider.__class__.__name__} failed for targeted chain {ticker}: {e}")
+
+        raise Exception(f"All providers failed to fetch targeted chain for {ticker}")
 
     def fetch_underlying_price(self, ticker: str) -> float:
         for provider in self.providers:
