@@ -17,7 +17,8 @@ STAT_ARB_MAGIC = 202608      # Stat-Arb Auxiliary Power Unit (APU)
 GOLD_MATH_MAGIC = 202609     # Gold Math Scalper
 GOLD_SENTIMENT_MAGIC = 202610  # Gold News Sentiment
 ORDER_FLOW_MAGIC = 202611    # Order-Flow Momentum Sweep Strategy
-AUTHORIZED_MAGICS = {MIMIR_MAGIC, STAT_ARB_MAGIC, GOLD_MATH_MAGIC, GOLD_SENTIMENT_MAGIC, ORDER_FLOW_MAGIC}
+GOLD_BB_MAGIC = 202612       # Gold Bollinger Band Scalper
+AUTHORIZED_MAGICS = {MIMIR_MAGIC, STAT_ARB_MAGIC, GOLD_MATH_MAGIC, GOLD_SENTIMENT_MAGIC, ORDER_FLOW_MAGIC, GOLD_BB_MAGIC}
 
 # Human-readable translations for MT5 trade return codes
 MT5_RETCODE_DESCRIPTIONS = {
@@ -54,7 +55,14 @@ MT5_RETCODE_DESCRIPTIONS = {
 }
 
 
+from ..services.process_manager import is_mt5_terminal_running
+
+_bridge_initialized = False
+_bridge_last_fail_ts = 0.0
+
+
 def ensure_mt5_connected() -> bool:
+    global _bridge_initialized, _bridge_last_fail_ts
     if mt5 is None:
         return False
     with _mt5_lock:
@@ -62,13 +70,41 @@ def ensure_mt5_connected() -> bool:
             # Check existing connection first
             term_info = mt5.terminal_info()
             if term_info and term_info.connected:
+                _bridge_initialized = True
                 return True
-            
+
+            if _bridge_initialized:
+                try:
+                    mt5.shutdown()
+                except Exception:
+                    pass
+                _bridge_initialized = False
+
+            # Never call mt5.initialize() if terminal64.exe is closed (it would spawn/hang MT5)
+            if not is_mt5_terminal_running():
+                return False
+
+            now = time.monotonic()
+            if now - _bridge_last_fail_ts < 5.0:
+                return False
+
             # Initialize connection to active/default terminal
             if mt5.initialize():
+                _bridge_initialized = True
                 return True
+
+            # Fallback to configured/saved paper account login if terminal switched to an invalid account
+            import os
+            fallback_login = int(os.environ.get("MT5_PAPER_LOGIN", "113181976"))
+            fallback_server = os.environ.get("MT5_PAPER_SERVER", "MetaQuotes-Demo")
+            if mt5.initialize(login=fallback_login, server=fallback_server, timeout=5000):
+                _bridge_initialized = True
+                return True
+
+            _bridge_last_fail_ts = time.monotonic()
             return False
         except Exception as e:
+            _bridge_last_fail_ts = time.monotonic()
             print(f"[MT5_BRIDGE ERROR] Failed to connect to MT5: {e}")
             return False
 

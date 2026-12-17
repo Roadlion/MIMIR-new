@@ -33,6 +33,7 @@ from .paper_trader import is_us_stock
 from ..services.macro_tracker import is_buy_blocked_by_macro
 from ..services.sector_rotation_service import get_ticker_sector_tailwinds
 from ..services.discord_notifier import send_trade_alert as _discord_alert
+from .polymarket_edge_engine import is_buy_blocked_by_polymarket
 
 # Bong Strats Quantitative Indicators
 try:
@@ -771,6 +772,12 @@ class WarRigEngine:
         # Cylinder 1: Macro & Sector Inflow (Max 25 pts)
         c1_score, c1_details = self.evaluate_cylinder_1_macro_sector(ticker, as_of_date=as_of_date, df_prices=df_prices, conn=db)
         if c1_details.get("macro_status") == "BLOCKED":
+            return None
+
+        # Edge 4 Veto Gate: Polymarket Bearish Dislocation (active NYSE days only; bypassed in backtests)
+        poly_blocked, poly_reason = is_buy_blocked_by_polymarket(ticker, as_of_date=as_of_date)
+        if poly_blocked:
+            logger.info(f"[WAR_RIG] {ticker} BLOCKED by Edge 4 Polymarket Veto: {poly_reason}")
             return None
 
         # Cylinder 2: Catalyst V8 Multi-Chamber (Max 50 pts)

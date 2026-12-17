@@ -11,9 +11,11 @@ import io
 import re
 import math
 import time
-import pandas as pd
-import yfinance as yf
 from concurrent.futures import ThreadPoolExecutor
+
+from ..utils.lazy_import import LazyModule
+pd = LazyModule("pandas")
+yf = LazyModule("yfinance")
 
 from ..database import get_db_connection_dict, get_db_connection
 from ..config import get_settings
@@ -2218,3 +2220,75 @@ def evaluate_tick_stoploss(price_cache):
     finally:
         cur.close()
         conn.close()
+
+
+class PortfolioOptimizeRequest(BaseModel):
+    tickers: Optional[List[str]] = None
+    method: str = "fundamental_tilted_rp"
+    budget_usd: float = 10000.0
+    max_weight: float = 0.20
+    min_weight: float = 0.02
+    rebalance_band_pct: float = 2.0
+    exclude_low_quality: bool = True
+    use_current_holdings: bool = True
+
+
+@router.post("/portfolio/optimize")
+def run_book2_portfolio_optimizer(
+    req: PortfolioOptimizeRequest,
+    current_user: Optional[dict] = Depends(get_optional_current_user),
+):
+    """
+    Book 2 (Company Assets) Portfolio Optimizer:
+    Combines 1Y shrinkage covariance (yfinance) + Financial-Sheet Fundamental Quality (0-100)
+    + DeepSeek News Sentiment to compute optimal target weights, risk contributions,
+    and USD/share rebalancing actions.
+    """
+    from backend.app.analytics.portfolio_optimizer import optimize_equity_portfolio
+
+    current_holdings_usd: Dict[str, float] = {}
+    if req.use_current_holdings:
+        try:
+            summary = get_portfolio(current_user=current_user)
+            for h in getattr(summary, "holdings", []) or []:
+                sym = str(getattr(h, "ticker", "") or "").strip().upper()
+                val = float(getattr(h, "current_value", 0.0) or 0.0)
+                if sym and val > 0:
+                    current_holdings_usd[sym] = val
+        except Exception:
+            pass
+
+    tickers = req.tickers
+    if not tickers and len(current_holdings_usd) >= 2:
+        tickers = list(current_holdings_usd.keys())
+
+    try:
+        return optimize_equity_portfolio(
+            tickers=tickers,
+            method=req.method,
+            total_budget_usd=req.budget_usd,
+            current_holdings_usd=current_holdings_usd,
+            max_weight=req.max_weight,
+            min_weight=req.min_weight,
+            rebalance_band_pct=req.rebalance_band_pct,
+            exclude_low_quality=req.exclude_low_quality,
+        )
+    except ValueError as ve:
+        raise HTTPException(status_code=400, detail=str(ve))
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Portfolio optimization failed: {exc}")
+
+
+@router.get("/portfolio/financial-sheets/{ticker}")
+def get_company_financial_sheets(ticker: str):
+    """
+    Book 2 Financial Sheets & Cash Flow Inspector:
+    Returns multi-year Income Statement, Cash Flow Statement, Balance Sheet ratios
+    (FCF Margin, Cash Conversion, Net Debt/EBITDA, Current Ratio) and MIMIR Grade (A-D).
+    """
+    from backend.app.analytics.portfolio_optimizer import analyze_financial_sheets
+
+    try:
+        return analyze_financial_sheets(ticker)
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Financial sheet analysis failed for {ticker}: {exc}")

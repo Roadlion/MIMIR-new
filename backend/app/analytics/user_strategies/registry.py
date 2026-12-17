@@ -34,13 +34,10 @@ from .static_strategies import (
     PairStatArbitrageStrategy,
 )
 
-# Core initial registries
+# Core initial registries (redundant/underperforming BB, EMA-cross, Dual-Hedge, Bong-Scalper removed)
 _BUILTIN_USER_STRATEGIES: Dict[str, Type[Strategy]] = {
     "war_rig": WarRigStrategy,
-    "stat_arb": PairStatArbitrageStrategy,
-    "dual_hedge": DualHedgeStrategy,
-    "mean_reversion": MeanReversionStrategy,
-    "bollinger_bands": BollingerBandStrategy,
+    "volume_exhaustion_reversal": VolumeExhaustionReversalStrategy,
 }
 
 _BUILTIN_BACKTEST_STRATEGIES: Dict[str, Type[Strategy]] = {
@@ -126,7 +123,6 @@ def discover_strategies() -> Tuple[Dict[str, Type[Strategy]], Dict[str, Type[Str
     project_root = curr
     scan_dirs = [
         project_root / "bong_strats",
-        project_root / "bong_strats" / "strategies",
         project_root / "backend" / "app" / "analytics" / "user_strategies",
     ]
 
@@ -167,11 +163,16 @@ def discover_strategies() -> Tuple[Dict[str, Type[Strategy]], Dict[str, Type[Str
 # Dynamic live registries
 USER_STRATEGY_REGISTRY, BACKTEST_STRATEGY_REGISTRY = discover_strategies()
 FULL_STRATEGY_REGISTRY = {**USER_STRATEGY_REGISTRY, **BACKTEST_STRATEGY_REGISTRY}
+_last_reload_ts: float = 0.0
 
 
-def reload_registries():
-    """Forces rescanning of strategy directories and reloads modified modules."""
-    global USER_STRATEGY_REGISTRY, BACKTEST_STRATEGY_REGISTRY, FULL_STRATEGY_REGISTRY
+def reload_registries(force: bool = False, min_interval_sec: float = 5.0):
+    """Forces rescanning of strategy directories and reloads modified modules (throttled to 5s by default)."""
+    global USER_STRATEGY_REGISTRY, BACKTEST_STRATEGY_REGISTRY, FULL_STRATEGY_REGISTRY, _last_reload_ts
+    import time
+    now = time.monotonic()
+    if not force and _last_reload_ts > 0.0 and (now - _last_reload_ts) < min_interval_sec and FULL_STRATEGY_REGISTRY:
+        return FULL_STRATEGY_REGISTRY
     u_strats, b_strats = discover_strategies()
     USER_STRATEGY_REGISTRY.clear()
     USER_STRATEGY_REGISTRY.update(u_strats)
@@ -179,6 +180,7 @@ def reload_registries():
     BACKTEST_STRATEGY_REGISTRY.update(b_strats)
     FULL_STRATEGY_REGISTRY.clear()
     FULL_STRATEGY_REGISTRY.update({**u_strats, **b_strats})
+    _last_reload_ts = time.monotonic()
     return FULL_STRATEGY_REGISTRY
 
 

@@ -91,11 +91,11 @@ def verify_table(table_name: str, schema: str = "yggdrasil", auto_repair: bool =
     """
     conn = None
     try:
-        # Connect with standard settings to test page integrity
+        # Connect with standard settings to test table header/page readability without a full sequential scan
         conn = _get_raw_connection(autocommit=True, options="")
         cur = conn.cursor()
-        cur.execute(f'SELECT count(*) FROM "{schema}"."{table_name}";')
-        count = cur.fetchone()[0]
+        cur.execute(f'SELECT 1 FROM "{schema}"."{table_name}" LIMIT 1;')
+        cur.fetchone()
         cur.close()
         conn.close()
         return True

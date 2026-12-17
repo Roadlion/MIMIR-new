@@ -541,13 +541,11 @@ def execute_single_paper_trade(
 
     ticker = ticker.strip().upper()
     signal_type = signal_type.strip().upper()
-    us_only = config.get("us_stocks_only", True)
-    if us_only and not is_us_stock(ticker):
-        return {"success": False, "status": "NON_US", "message": f"{ticker} is not an eligible US stock."}
-
     # Strict Alpha Architecture: Only authorized catalysts and protective exits are permitted to execute
     ALLOWED_CATALYSTS = {
         "WAR_RIG_CONVERGENCE",
+        "PEPPERSTONE_TOP_MOVER",
+        "PEPPERSTONE_MULTI_ASSET",
         "STAT_ARB_PAIR",
         "TRAILING_STOP",
         "STOP_LOSS",
@@ -555,6 +553,9 @@ def execute_single_paper_trade(
         "TIME_DECAY_EXIT"
     }
     is_exit = signal_type in ("SELL", "CLOSE", "EXIT")
+    is_multi_asset = catalyst_type in ("PEPPERSTONE_TOP_MOVER", "PEPPERSTONE_MULTI_ASSET")
+    if us_only and not is_multi_asset and not is_us_stock(ticker):
+        return {"success": False, "status": "NON_US", "message": f"{ticker} is not an eligible US stock."}
     if not force and not is_exit and catalyst_type not in ALLOWED_CATALYSTS:
         return {
             "success": False,

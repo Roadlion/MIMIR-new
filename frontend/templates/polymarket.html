@@ -1,0 +1,564 @@
+{% extends "base.html" %}
+{% block title %}MIMIR — Polymarket Radar{% endblock %}
+
+{% block content %}
+<div class="px-2 md:px-6 py-4 max-w-7xl mx-auto space-y-6">
+
+    <!-- Header -->
+    <div class="flex flex-col md:flex-row md:items-end justify-between border-b border-[#1A2A30] pb-4 gap-4">
+        <div>
+            <div class="flex flex-wrap items-center gap-3">
+                <h1 class="text-2xl md:text-3xl font-bold font-mono tracking-tight text-[#E8F1F0]">POLYMARKET RADAR</h1>
+                <span class="px-2 py-0.5 text-xs font-mono font-bold bg-[#00A6B2]/20 text-[#00A6B2] border border-[#00A6B2]/30 rounded">STUDENT-T CONVERGENCE</span>
+                <span id="nyse-status-badge" class="flex items-center gap-1.5 px-2 py-0.5 text-xs font-mono font-bold bg-[#111C21] text-[#8BA4A8] border border-[#1A2A30] rounded">
+                    <span class="w-2 h-2 rounded-full bg-[#4A6A70]"></span>
+                    CHECKING NYSE...
+                </span>
+            </div>
+            <p class="text-xs md:text-sm text-[#4A6A70] font-mono mt-1">
+                Edge 3: Crypto CLOB Overpricing Fade (Buy NO) &bull; Edge 4: US Equity Bearish War Rig Veto &amp; 5D Short (Active NYSE Days Only)
+            </p>
+        </div>
+
+        <div class="flex flex-wrap items-center gap-2.5">
+            <span id="poly-last-scan" class="text-xs text-[#4A6A70] font-mono"></span>
+            <button id="record-paper-btn" onclick="recordPaperTrades()" class="px-3 py-2 bg-[#111C21] hover:bg-[#1A2A30] text-[#D6E5E3] hover:text-[#00A6B2] font-mono text-xs font-bold rounded border border-[#1A2A30] transition-colors flex items-center gap-1.5">
+                <i class="fas fa-book-medical text-[#00A6B2]"></i>
+                <span>Log Paper Trades</span>
+            </button>
+            <button id="scan-poly-btn" onclick="loadPolymarketData(true)" class="flex items-center gap-2 px-4 py-2 bg-[#00A6B2] hover:bg-[#008A94] text-[#0c1417] font-mono text-xs md:text-sm font-bold rounded transition-colors shadow-[0_0_15px_rgba(0,166,178,0.25)]">
+                <i id="scan-poly-icon" class="fas fa-sync-alt"></i>
+                <span>Live CLOB Scan</span>
+            </button>
+        </div>
+    </div>
+
+    <!-- Status / Toast Banner -->
+    <div id="poly-toast" class="hidden px-4 py-2.5 rounded border font-mono text-xs flex items-center justify-between"></div>
+
+    <!-- KPI Strip -->
+    <div class="grid grid-cols-2 md:grid-cols-5 gap-3">
+        <div class="card bg-[#111C21] p-3.5 rounded border border-[#1A2A30] border-l-2 border-l-[#00A6B2]">
+            <span class="text-[11px] font-mono text-[#4A6A70] uppercase tracking-wider">Edge 3 Buy-NO</span>
+            <div class="flex items-baseline gap-2 mt-1">
+                <span id="kpi-e3-count" class="text-2xl font-bold font-mono text-[#00A6B2]">--</span>
+                <span id="kpi-e3-cohorts" class="text-[11px] text-[#4A6A70] font-mono">cohorts</span>
+            </div>
+        </div>
+        <div class="card bg-[#111C21] p-3.5 rounded border border-[#1A2A30] border-l-2 border-l-[#10b981]">
+            <span class="text-[11px] font-mono text-[#4A6A70] uppercase tracking-wider">Top Exec Edge</span>
+            <div class="flex items-baseline gap-2 mt-1">
+                <span id="kpi-e3-best" class="text-2xl font-bold font-mono text-[#10b981]">--</span>
+                <span id="kpi-e3-roi" class="text-[11px] text-[#4A6A70] font-mono">net ask</span>
+            </div>
+        </div>
+        <div class="card bg-[#111C21] p-3.5 rounded border border-[#1A2A30] border-l-2 border-l-[#ef4444]">
+            <span class="text-[11px] font-mono text-[#4A6A70] uppercase tracking-wider">War Rig Vetos</span>
+            <div class="flex items-baseline gap-2 mt-1">
+                <span id="kpi-e4-vetos" class="text-2xl font-bold font-mono text-[#ef4444]">--</span>
+                <span class="text-[11px] text-[#4A6A70] font-mono">&le; -8%</span>
+            </div>
+        </div>
+        <div class="card bg-[#111C21] p-3.5 rounded border border-[#1A2A30] border-l-2 border-l-[#f59e0b]">
+            <span class="text-[11px] font-mono text-[#4A6A70] uppercase tracking-wider">Edge 4 Shorts</span>
+            <div class="flex items-baseline gap-2 mt-1">
+                <span id="kpi-e4-shorts" class="text-2xl font-bold font-mono text-[#f59e0b]">--</span>
+                <span class="text-[11px] text-[#4A6A70] font-mono">5d MT5/IBKR</span>
+            </div>
+        </div>
+        <div class="card bg-[#111C21] p-3.5 rounded border border-[#1A2A30] border-l-2 border-l-[#38bdf8] col-span-2 md:col-span-1">
+            <span class="text-[11px] font-mono text-[#4A6A70] uppercase tracking-wider">Paper Ledger</span>
+            <div class="flex items-baseline gap-2 mt-1">
+                <span id="kpi-paper-open" class="text-2xl font-bold font-mono text-[#38bdf8]">--</span>
+                <span class="text-[11px] text-[#4A6A70] font-mono">open trades</span>
+            </div>
+        </div>
+    </div>
+
+    <!-- Sub-Navigation Tabs -->
+    <div class="flex flex-wrap items-center gap-2 border-b border-[#1A2A30] pb-2">
+        <button id="tab-btn-edge3" onclick="switchPolyTab('edge3')" class="poly-tab-btn px-4 py-2 text-xs font-mono font-bold rounded-t border border-[#00A6B2] bg-[#00A6B2]/15 text-[#00A6B2]">
+            <i class="fab fa-bitcoin mr-1.5"></i>Edge 3: Crypto Buy-NO
+        </button>
+        <button id="tab-btn-edge4" onclick="switchPolyTab('edge4')" class="poly-tab-btn px-4 py-2 text-xs font-mono font-bold rounded-t border border-[#1A2A30] bg-[#0A161C] text-[#8BA4A8] hover:text-[#E8F1F0]">
+            <i class="fas fa-shield-alt mr-1.5"></i>Edge 4: US Equity Veto &amp; Short
+        </button>
+        <button id="tab-btn-paper" onclick="switchPolyTab('paper')" class="poly-tab-btn px-4 py-2 text-xs font-mono font-bold rounded-t border border-[#1A2A30] bg-[#0A161C] text-[#8BA4A8] hover:text-[#E8F1F0]">
+            <i class="fas fa-clipboard-list mr-1.5"></i>Paper Ledger
+        </button>
+    </div>
+
+    <!-- PANEL 1: EDGE 3 (CRYPTO BUY-NO) -->
+    <div id="panel-edge3" class="space-y-5">
+        <div class="bg-[#0A161C] border border-[#1A2A30] rounded-lg overflow-hidden">
+            <div class="px-4 py-3 border-b border-[#1A2A30] flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                <div>
+                    <h2 class="text-sm font-mono font-bold text-[#E8F1F0]">ACTIONABLE CRYPTO BUY-NO SIGNALS</h2>
+                    <p class="text-[11px] font-mono text-[#4A6A70]">Criteria: dRem &le; 21d &bull; Age &ge; 2d &bull; Mid Diff &ge; +10% &bull; Exec Edge (after NO Ask) &ge; +6&cent; &bull; Spread &le; 6&cent; &bull; Cohort Cap 5% (2.5% if Parabolic)</p>
+                </div>
+                <span id="e3-meta" class="text-[11px] font-mono text-[#00A6B2]">Loading CLOB...</span>
+            </div>
+            <div class="overflow-x-auto">
+                <table class="w-full text-left font-mono text-xs">
+                    <thead class="bg-[#060D11] text-[#4A6A70] uppercase text-[10px] border-b border-[#1A2A30]">
+                        <tr>
+                            <th class="px-3 py-2.5">Asset</th>
+                            <th class="px-3 py-2.5">Contract &amp; Strike</th>
+                            <th class="px-3 py-2.5 text-right">Expiry</th>
+                            <th class="px-3 py-2.5 text-right">YES Mid</th>
+                            <th class="px-3 py-2.5 text-right">NO Ask (Spr)</th>
+                            <th class="px-3 py-2.5 text-right">Student-t (&nu;)</th>
+                            <th class="px-3 py-2.5 text-right">Exec Edge</th>
+                            <th class="px-3 py-2.5 text-right">Risk Cap</th>
+                            <th class="px-3 py-2.5 text-center">Regime</th>
+                        </tr>
+                    </thead>
+                    <tbody id="e3-actionable-body" class="divide-y divide-[#142228]">
+                        <tr><td colspan="9" class="px-4 py-8 text-center text-[#4A6A70]"><i class="fas fa-spinner fa-spin mr-2"></i>Fetching live Polymarket CLOB orderbooks &amp; running Student-t Monte Carlo...</td></tr>
+                    </tbody>
+                </table>
+            </div>
+        </div>
+
+        <!-- Edge 3 Watchlist (All Evaluated Crypto Targets) -->
+        <div class="bg-[#0A161C] border border-[#1A2A30] rounded-lg overflow-hidden">
+            <div class="px-4 py-3 border-b border-[#1A2A30] flex items-center justify-between">
+                <h3 class="text-xs font-mono font-bold text-[#8BA4A8] uppercase tracking-wider">Top Evaluated Crypto Price-Target Markets (Live Watchlist)</h3>
+                <span class="text-[11px] font-mono text-[#4A6A70]">Sorted by Polymarket vs. Student-t Dislocation</span>
+            </div>
+            <div class="overflow-x-auto">
+                <table class="w-full text-left font-mono text-xs">
+                    <thead class="bg-[#060D11] text-[#4A6A70] uppercase text-[10px] border-b border-[#1A2A30]">
+                        <tr>
+                            <th class="px-3 py-2">Asset</th>
+                            <th class="px-3 py-2">Contract</th>
+                            <th class="px-3 py-2 text-right">dRem</th>
+                            <th class="px-3 py-2 text-right">Volume</th>
+                            <th class="px-3 py-2 text-right">YES Mid</th>
+                            <th class="px-3 py-2 text-right">Student-t</th>
+                            <th class="px-3 py-2 text-right">Mid Diff</th>
+                            <th class="px-3 py-2 text-right">Exec NO Edge</th>
+                            <th class="px-3 py-2 text-center">Action</th>
+                        </tr>
+                    </thead>
+                    <tbody id="e3-watchlist-body" class="divide-y divide-[#142228]">
+                        <tr><td colspan="9" class="px-4 py-6 text-center text-[#4A6A70]">Waiting for scan...</td></tr>
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+
+    <!-- PANEL 2: EDGE 4 (US EQUITY BEARISH VETO & SHORT) -->
+    <div id="panel-edge4" class="hidden space-y-5">
+        <div id="e4-closed-banner" class="hidden bg-amber-500/10 border border-amber-500/40 rounded-lg p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div class="font-mono text-xs text-amber-300">
+                <i class="fas fa-calendar-times mr-2"></i>
+                <span id="e4-closed-msg">NYSE is currently closed (weekend or US holiday). Equity Polymarket signals are disabled to avoid thin-book weekend noise.</span>
+            </div>
+            <button onclick="loadEdge4(true, true)" class="px-3 py-1.5 text-xs font-mono font-bold bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 border border-amber-500/40 rounded whitespace-nowrap">
+                Preview Closed Readings
+            </button>
+        </div>
+
+        <div class="bg-[#0A161C] border border-[#1A2A30] rounded-lg overflow-hidden">
+            <div class="px-4 py-3 border-b border-[#1A2A30] flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                <div>
+                    <h2 class="text-sm font-mono font-bold text-[#E8F1F0]">US EQUITY POLYMARKET MONITOR &amp; WAR RIG VETO GATE</h2>
+                    <p class="text-[11px] font-mono text-[#4A6A70]">BullDisloc &le; -8% blocks War Rig BUY entries &bull; BullDisloc &le; -10% triggers 5-Trading-Day Short (MT5 CFD / IBKR)</p>
+                </div>
+                <span id="e4-meta" class="text-[11px] font-mono text-[#00A6B2]">Loading...</span>
+            </div>
+            <div class="overflow-x-auto">
+                <table class="w-full text-left font-mono text-xs">
+                    <thead class="bg-[#060D11] text-[#4A6A70] uppercase text-[10px] border-b border-[#1A2A30]">
+                        <tr>
+                            <th class="px-3 py-2.5">Ticker</th>
+                            <th class="px-3 py-2.5 text-right">Spot</th>
+                            <th class="px-3 py-2.5 text-right">60d Vol (&nu;)</th>
+                            <th class="px-3 py-2.5 text-right">Active Mkts</th>
+                            <th class="px-3 py-2.5 text-right">Poly Volume</th>
+                            <th class="px-3 py-2.5 text-right">Bull Disloc</th>
+                            <th class="px-3 py-2.5 text-center">Earnings?</th>
+                            <th class="px-3 py-2.5 text-center">War Rig Gate</th>
+                            <th class="px-3 py-2.5 text-center">5D Short</th>
+                        </tr>
+                    </thead>
+                    <tbody id="e4-assets-body" class="divide-y divide-[#142228]">
+                        <tr><td colspan="9" class="px-4 py-8 text-center text-[#4A6A70]"><i class="fas fa-spinner fa-spin mr-2"></i>Scanning US equity Polymarket targets...</td></tr>
+                    </tbody>
+                </table>
+            </div>
+        </div>
+
+        <!-- Per-Strike Equity Breakdown -->
+        <div id="e4-strikes-box" class="bg-[#0A161C] border border-[#1A2A30] rounded-lg overflow-hidden">
+            <div class="px-4 py-3 border-b border-[#1A2A30]">
+                <h3 class="text-xs font-mono font-bold text-[#8BA4A8] uppercase tracking-wider">Underlying Equity Polymarket Strikes</h3>
+            </div>
+            <div class="overflow-x-auto">
+                <table class="w-full text-left font-mono text-xs">
+                    <thead class="bg-[#060D11] text-[#4A6A70] uppercase text-[10px] border-b border-[#1A2A30]">
+                        <tr>
+                            <th class="px-3 py-2">Ticker</th>
+                            <th class="px-3 py-2">Question</th>
+                            <th class="px-3 py-2 text-right">Type</th>
+                            <th class="px-3 py-2 text-right">NYSE Days</th>
+                            <th class="px-3 py-2 text-right">YES Mid</th>
+                            <th class="px-3 py-2 text-right">Student-t</th>
+                            <th class="px-3 py-2 text-right">Bull Disloc</th>
+                        </tr>
+                    </thead>
+                    <tbody id="e4-strikes-body" class="divide-y divide-[#142228]">
+                        <tr><td colspan="7" class="px-4 py-6 text-center text-[#4A6A70]">Waiting for scan...</td></tr>
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+
+    <!-- PANEL 3: FORWARD PAPER LEDGER -->
+    <div id="panel-paper" class="hidden space-y-5">
+        <div class="grid grid-cols-1 lg:grid-cols-2 gap-5">
+            <div class="bg-[#0A161C] border border-[#1A2A30] rounded-lg overflow-hidden">
+                <div class="px-4 py-3 border-b border-[#1A2A30] flex items-center justify-between">
+                    <h2 class="text-xs font-mono font-bold text-[#00A6B2] uppercase">Edge 3 Paper Trades (Crypto BUY-NO)</h2>
+                    <span id="paper-e3-count" class="text-[11px] font-mono text-[#4A6A70]">0 trades</span>
+                </div>
+                <div class="overflow-x-auto">
+                    <table class="w-full text-left font-mono text-xs">
+                        <thead class="bg-[#060D11] text-[#4A6A70] uppercase text-[10px] border-b border-[#1A2A30]">
+                            <tr>
+                                <th class="px-3 py-2">Asset / End</th>
+                                <th class="px-3 py-2">Contract</th>
+                                <th class="px-3 py-2 text-right">NO Ask</th>
+                                <th class="px-3 py-2 text-right">Exec Edge</th>
+                                <th class="px-3 py-2 text-center">Status</th>
+                            </tr>
+                        </thead>
+                        <tbody id="paper-e3-body" class="divide-y divide-[#142228]">
+                            <tr><td colspan="5" class="px-4 py-6 text-center text-[#4A6A70]">No Edge 3 paper trades recorded yet.</td></tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+
+            <div class="bg-[#0A161C] border border-[#1A2A30] rounded-lg overflow-hidden">
+                <div class="px-4 py-3 border-b border-[#1A2A30] flex items-center justify-between">
+                    <h2 class="text-xs font-mono font-bold text-[#f59e0b] uppercase">Edge 4 Paper Trades (Equity 5D Short)</h2>
+                    <span id="paper-e4-count" class="text-[11px] font-mono text-[#4A6A70]">0 trades</span>
+                </div>
+                <div class="overflow-x-auto">
+                    <table class="w-full text-left font-mono text-xs">
+                        <thead class="bg-[#060D11] text-[#4A6A70] uppercase text-[10px] border-b border-[#1A2A30]">
+                            <tr>
+                                <th class="px-3 py-2">Ticker / Date</th>
+                                <th class="px-3 py-2 text-right">Entry</th>
+                                <th class="px-3 py-2 text-right">SL / TP</th>
+                                <th class="px-3 py-2 text-right">Disloc</th>
+                                <th class="px-3 py-2 text-center">Status</th>
+                            </tr>
+                        </thead>
+                        <tbody id="paper-e4-body" class="divide-y divide-[#142228]">
+                            <tr><td colspan="5" class="px-4 py-6 text-center text-[#4A6A70]">No Edge 4 paper trades recorded yet.</td></tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<script>
+function showToast(msg, isError = false) {
+    const el = document.getElementById('poly-toast');
+    el.className = isError
+        ? 'px-4 py-2.5 rounded border font-mono text-xs flex items-center justify-between bg-red-500/10 border-red-500/40 text-red-300'
+        : 'px-4 py-2.5 rounded border font-mono text-xs flex items-center justify-between bg-[#00A6B2]/10 border-[#00A6B2]/40 text-[#00A6B2]';
+    el.innerHTML = `<span>${msg}</span><button onclick="this.parentElement.classList.add('hidden')" class="ml-4 hover:text-white">&times;</button>`;
+    el.classList.remove('hidden');
+}
+
+function switchPolyTab(tab) {
+    ['edge3', 'edge4', 'paper'].forEach(t => {
+        const panel = document.getElementById(`panel-${t}`);
+        const btn = document.getElementById(`tab-btn-${t}`);
+        if (t === tab) {
+            panel.classList.remove('hidden');
+            btn.className = 'poly-tab-btn px-4 py-2 text-xs font-mono font-bold rounded-t border border-[#00A6B2] bg-[#00A6B2]/15 text-[#00A6B2]';
+        } else {
+            panel.classList.add('hidden');
+            btn.className = 'poly-tab-btn px-4 py-2 text-xs font-mono font-bold rounded-t border border-[#1A2A30] bg-[#0A161C] text-[#8BA4A8] hover:text-[#E8F1F0]';
+        }
+    });
+}
+
+function fmtUsd(n) {
+    if (n === null || n === undefined) return '--';
+    return '$' + Number(n).toLocaleString(undefined, { maximumFractionDigits: 0 });
+}
+
+function renderEdge3(data) {
+    const acts = data.actionable_signals || [];
+    const watch = data.top_watchlist || [];
+
+    document.getElementById('kpi-e3-count').textContent = acts.length;
+    document.getElementById('kpi-e3-cohorts').textContent = `${data.cohorts_active || 0} cohort(s)`;
+    document.getElementById('e3-meta').textContent = `${data.active_markets_found || 0} active | ${data.markets_evaluated || 0} evaluated`;
+
+    if (acts.length > 0) {
+        const top = acts[0];
+        document.getElementById('kpi-e3-best').textContent = `+${(top.exec_edge_no * 100).toFixed(1)}c`;
+        document.getElementById('kpi-e3-roi').textContent = `+${top.expected_roi_pct.toFixed(1)}% EV ROI`;
+    } else {
+        document.getElementById('kpi-e3-best').textContent = '0.0c';
+        document.getElementById('kpi-e3-roi').textContent = 'none firing';
+    }
+
+    const body = document.getElementById('e3-actionable-body');
+    if (acts.length === 0) {
+        body.innerHTML = '<tr><td colspan="9" class="px-4 py-8 text-center text-[#4A6A70]">No crypto markets currently pass all Edge 3 gates (diff &ge; +10%, exec edge &ge; +6c, spread &le; 6c). Check the watchlist below.</td></tr>';
+    } else {
+        body.innerHTML = acts.map(s => {
+            const url = s.slug ? `https://polymarket.com/event/${s.slug}` : 'https://polymarket.com';
+            const regimeBadge = s.parabolic_warning
+                ? `<span title="${s.warning_reason || 'Elevated volatility'}" class="px-2 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/40 text-[10px] font-bold">WARN (${s.per_trade_risk_pct}%)</span>`
+                : `<span class="px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 text-[10px] font-bold">OK</span>`;
+            const typeColor = s.ctype.includes('DOWN') ? 'text-rose-400' : 'text-sky-400';
+            return `
+            <tr class="hover:bg-[#111C21] transition-colors">
+                <td class="px-3 py-2.5 font-bold text-white">
+                    <div>${s.asset}</div>
+                    <div class="text-[10px] text-[#4A6A70]">Spot $${Number(s.spot).toLocaleString()}</div>
+                </td>
+                <td class="px-3 py-2.5">
+                    <a href="${url}" target="_blank" rel="noopener" class="text-[#D6E5E3] hover:text-[#00A6B2] underline decoration-[#1A2A30]">${s.question}</a>
+                    <div class="text-[10px] mt-0.5">
+                        <span class="${typeColor} font-bold">${s.ctype}</span>
+                        <span class="text-[#4A6A70] ml-2">Strike $${Number(s.strike).toLocaleString()} (${s.dist_pct >= 0 ? '+' : ''}${s.dist_pct}%) &bull; Vol ${fmtUsd(s.volume)}</span>
+                    </div>
+                </td>
+                <td class="px-3 py-2.5 text-right">
+                    <div class="text-[#D6E5E3]">${s.end_date}</div>
+                    <div class="text-[10px] text-[#4A6A70]">${s.d_rem}d left</div>
+                </td>
+                <td class="px-3 py-2.5 text-right text-[#D6E5E3] font-bold">${(s.yes_mid * 100).toFixed(1)}%</td>
+                <td class="px-3 py-2.5 text-right">
+                    <div class="text-[#00A6B2] font-bold">${(s.no_ask * 100).toFixed(1)}c</div>
+                    <div class="text-[10px] text-[#4A6A70]">spr ${(s.spread * 100).toFixed(1)}c</div>
+                </td>
+                <td class="px-3 py-2.5 text-right">
+                    <div class="text-[#D6E5E3]">${(s.p_student_t * 100).toFixed(1)}%</div>
+                    <div class="text-[10px] text-[#4A6A70]">&nu;=${s.nu} | &sigma;=${s.sigma_60d_pct}%</div>
+                </td>
+                <td class="px-3 py-2.5 text-right">
+                    <div class="text-emerald-400 font-bold">+${(s.exec_edge_no * 100).toFixed(1)}c</div>
+                    <div class="text-[10px] text-emerald-300/70">+${s.expected_roi_pct.toFixed(1)}% ROI</div>
+                </td>
+                <td class="px-3 py-2.5 text-right">
+                    <div class="text-[#D6E5E3] font-bold">${s.per_trade_risk_pct}%</div>
+                    <div class="text-[10px] text-[#4A6A70]">cap ${s.cohort_risk_cap_pct}%</div>
+                </td>
+                <td class="px-3 py-2.5 text-center">${regimeBadge}</td>
+            </tr>`;
+        }).join('');
+    }
+
+    const wbody = document.getElementById('e3-watchlist-body');
+    if (watch.length === 0) {
+        wbody.innerHTML = '<tr><td colspan="9" class="px-4 py-6 text-center text-[#4A6A70]">No evaluated crypto price-target contracts found.</td></tr>';
+    } else {
+        wbody.innerHTML = watch.map(s => {
+            const isBuy = s.recommended_action !== 'PASS';
+            const edgeCls = s.exec_edge_no >= 0.06 ? 'text-emerald-400 font-bold' : (s.exec_edge_no > 0 ? 'text-[#8BA4A8]' : 'text-rose-400');
+            const badge = isBuy
+                ? '<span class="px-2 py-0.5 rounded bg-[#00A6B2]/20 text-[#00A6B2] border border-[#00A6B2]/40 text-[10px] font-bold">BUY NO</span>'
+                : '<span class="text-[#4A6A70] text-[10px]">PASS</span>';
+            return `
+            <tr class="hover:bg-[#111C21]">
+                <td class="px-3 py-2 font-bold text-white">${s.asset}</td>
+                <td class="px-3 py-2 text-[#D6E5E3] max-w-xs truncate" title="${s.question}">${s.question}</td>
+                <td class="px-3 py-2 text-right text-[#8BA4A8]">${s.d_rem}d</td>
+                <td class="px-3 py-2 text-right text-[#8BA4A8]">${fmtUsd(s.volume)}</td>
+                <td class="px-3 py-2 text-right text-[#D6E5E3]">${(s.yes_mid * 100).toFixed(1)}%</td>
+                <td class="px-3 py-2 text-right text-[#8BA4A8]">${(s.p_student_t * 100).toFixed(1)}%</td>
+                <td class="px-3 py-2 text-right ${s.diff_mid >= 0.10 ? 'text-amber-300 font-bold' : 'text-[#8BA4A8]'}">${s.diff_mid >= 0 ? '+' : ''}${(s.diff_mid * 100).toFixed(1)}%</td>
+                <td class="px-3 py-2 text-right ${edgeCls}">${s.exec_edge_no >= 0 ? '+' : ''}${(s.exec_edge_no * 100).toFixed(1)}c</td>
+                <td class="px-3 py-2 text-center">${badge}</td>
+            </tr>`;
+        }).join('');
+    }
+}
+
+function renderEdge4(data) {
+    const nyseBadge = document.getElementById('nyse-status-badge');
+    const closedBanner = document.getElementById('e4-closed-banner');
+    if (data.nyse_active_day) {
+        nyseBadge.className = 'flex items-center gap-1.5 px-2 py-0.5 text-xs font-mono font-bold bg-[#10b981]/20 text-[#10b981] border border-[#10b981]/30 rounded';
+        nyseBadge.innerHTML = `<span class="w-2 h-2 rounded-full bg-[#10b981] animate-pulse"></span> NYSE ACTIVE (${data.ny_date})`;
+        closedBanner.classList.add('hidden');
+    } else {
+        nyseBadge.className = 'flex items-center gap-1.5 px-2 py-0.5 text-xs font-mono font-bold bg-amber-500/20 text-amber-300 border border-amber-500/30 rounded';
+        nyseBadge.innerHTML = `<span class="w-2 h-2 rounded-full bg-amber-400"></span> NYSE CLOSED (${data.ny_date})`;
+        closedBanner.classList.remove('hidden');
+    }
+
+    const vetos = data.vetoed_tickers || [];
+    const shorts = data.short_signals || [];
+    document.getElementById('kpi-e4-vetos').textContent = vetos.length;
+    document.getElementById('kpi-e4-shorts').textContent = shorts.length;
+    document.getElementById('e4-meta').textContent = `NY Date: ${data.ny_date} | Status: ${data.status}`;
+
+    const assets = Object.values(data.assets || {}).sort((a, b) => a.bull_disloc - b.bull_disloc);
+    const body = document.getElementById('e4-assets-body');
+    const sbody = document.getElementById('e4-strikes-body');
+
+    if (assets.length === 0) {
+        const msg = data.note || 'No active liquid US equity price-target contracts on Polymarket right now.';
+        body.innerHTML = `<tr><td colspan="9" class="px-4 py-8 text-center text-[#4A6A70]">${msg}</td></tr>`;
+        sbody.innerHTML = '<tr><td colspan="7" class="px-4 py-6 text-center text-[#4A6A70]">No strike breakdown available.</td></tr>';
+        return;
+    }
+
+    body.innerHTML = assets.map(a => {
+        const disCls = a.bull_disloc <= -0.08 ? 'text-rose-400 font-bold' : (a.bull_disloc >= 0.05 ? 'text-emerald-400 font-bold' : 'text-[#D6E5E3]');
+        const vetoBadge = a.war_rig_buy_veto
+            ? '<span class="px-2 py-0.5 rounded bg-rose-500/20 text-rose-300 border border-rose-500/40 text-[10px] font-bold">BLOCK BUY</span>'
+            : '<span class="px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 text-[10px] font-bold">CLEAR</span>';
+        const shortBadge = a.standalone_short_signal
+            ? `<span class="px-2 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/40 text-[10px] font-bold">SHORT ${a.mt5_symbol_hint}</span>`
+            : '<span class="text-[#4A6A70]">—</span>';
+        const earnBadge = a.in_earnings_window
+            ? `<span class="px-1.5 py-0.5 rounded bg-purple-500/20 text-purple-300 text-[10px] font-bold" title="Next: ${a.next_earnings_date || ''}">YES</span>`
+            : '<span class="text-[#4A6A70]">no</span>';
+        return `
+        <tr class="hover:bg-[#111C21]">
+            <td class="px-3 py-2.5 font-bold">
+                <a href="/asset/${a.ticker}" class="text-[#00A6B2] hover:underline">${a.ticker}</a>
+                <span class="text-[10px] text-[#4A6A70] ml-1">${a.mt5_symbol_hint}</span>
+            </td>
+            <td class="px-3 py-2.5 text-right text-white font-bold">$${Number(a.spot).toFixed(2)}</td>
+            <td class="px-3 py-2.5 text-right text-[#8BA4A8]">${a.sigma_60d_pct}% (&nu;=${a.nu})</td>
+            <td class="px-3 py-2.5 text-right text-[#D6E5E3]">${a.n_markets}</td>
+            <td class="px-3 py-2.5 text-right text-[#8BA4A8]">${fmtUsd(a.total_poly_volume)}</td>
+            <td class="px-3 py-2.5 text-right ${disCls}">${a.bull_disloc_pct >= 0 ? '+' : ''}${a.bull_disloc_pct.toFixed(2)}%</td>
+            <td class="px-3 py-2.5 text-center">${earnBadge}</td>
+            <td class="px-3 py-2.5 text-center">${vetoBadge}</td>
+            <td class="px-3 py-2.5 text-center">${shortBadge}</td>
+        </tr>`;
+    }).join('');
+
+    const allStrikes = [];
+    assets.forEach(a => (a.strikes || []).forEach(st => allStrikes.push({ ticker: a.ticker, ...st })));
+    sbody.innerHTML = allStrikes.map(st => {
+        const dCls = st.bull_disloc <= -0.08 ? 'text-rose-400 font-bold' : (st.bull_disloc >= 0.08 ? 'text-emerald-400' : 'text-[#8BA4A8]');
+        return `
+        <tr class="hover:bg-[#111C21]">
+            <td class="px-3 py-2 font-bold text-[#00A6B2]">${st.ticker}</td>
+            <td class="px-3 py-2 text-[#D6E5E3]">${st.question}</td>
+            <td class="px-3 py-2 text-right text-[#8BA4A8]">${st.ctype}</td>
+            <td class="px-3 py-2 text-right text-[#8BA4A8]">${st.nyse_days_rem}d</td>
+            <td class="px-3 py-2 text-right text-white">${(st.yes_mid * 100).toFixed(1)}%</td>
+            <td class="px-3 py-2 text-right text-[#8BA4A8]">${(st.p_student_t * 100).toFixed(1)}%</td>
+            <td class="px-3 py-2 text-right ${dCls}">${st.bull_disloc >= 0 ? '+' : ''}${(st.bull_disloc * 100).toFixed(1)}%</td>
+        </tr>`;
+    }).join('');
+}
+
+function renderPaperLedger(data) {
+    const e3 = data.edge3_trades || [];
+    const e4 = data.edge4_trades || [];
+    const openCnt = e3.filter(t => t.status === 'OPEN').length + e4.filter(t => t.status === 'OPEN').length;
+    document.getElementById('kpi-paper-open').textContent = openCnt;
+    document.getElementById('paper-e3-count').textContent = `${e3.length} trade(s)`;
+    document.getElementById('paper-e4-count').textContent = `${e4.length} trade(s)`;
+
+    const b3 = document.getElementById('paper-e3-body');
+    if (e3.length === 0) {
+        b3.innerHTML = '<tr><td colspan="5" class="px-4 py-6 text-center text-[#4A6A70]">No Edge 3 paper trades logged yet. Click "Log Paper Trades" to start tracking.</td></tr>';
+    } else {
+        b3.innerHTML = e3.slice().reverse().map(t => `
+        <tr class="hover:bg-[#111C21]">
+            <td class="px-3 py-2">
+                <div class="font-bold text-white">${t.asset}</div>
+                <div class="text-[10px] text-[#4A6A70]">${t.end_date}</div>
+            </td>
+            <td class="px-3 py-2 text-[#D6E5E3] max-w-[200px] truncate" title="${t.question}">${t.question}</td>
+            <td class="px-3 py-2 text-right text-[#00A6B2] font-bold">${(t.entry_no_ask * 100).toFixed(1)}c</td>
+            <td class="px-3 py-2 text-right text-emerald-400">+${(t.exec_edge_no * 100).toFixed(1)}c</td>
+            <td class="px-3 py-2 text-center"><span class="px-1.5 py-0.5 rounded bg-[#00A6B2]/20 text-[#00A6B2] text-[10px]">${t.status}</span></td>
+        </tr>`).join('');
+    }
+
+    const b4 = document.getElementById('paper-e4-body');
+    if (e4.length === 0) {
+        b4.innerHTML = '<tr><td colspan="5" class="px-4 py-6 text-center text-[#4A6A70]">No Edge 4 short paper trades logged yet.</td></tr>';
+    } else {
+        b4.innerHTML = e4.slice().reverse().map(t => `
+        <tr class="hover:bg-[#111C21]">
+            <td class="px-3 py-2">
+                <div class="font-bold text-amber-300">${t.ticker}</div>
+                <div class="text-[10px] text-[#4A6A70]">${t.entry_ny_date}</div>
+            </td>
+            <td class="px-3 py-2 text-right text-white">$${Number(t.entry_price).toFixed(2)}</td>
+            <td class="px-3 py-2 text-right text-[#8BA4A8]">$${Number(t.stop_loss).toFixed(2)} / $${Number(t.target_price).toFixed(2)}</td>
+            <td class="px-3 py-2 text-right text-rose-400 font-bold">${Number(t.bull_disloc_pct).toFixed(1)}%</td>
+            <td class="px-3 py-2 text-center"><span class="px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 text-[10px]">${t.status}</span></td>
+        </tr>`).join('');
+    }
+}
+
+async function loadEdge4(force = false, previewClosed = false) {
+    try {
+        const res = await fetch(`/api/v1/polymarket/edge4?force_refresh=${force}&preview_closed=${previewClosed}`);
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        renderEdge4(await res.json());
+    } catch (err) {
+        showToast(`Edge 4 scan failed: ${err.message}`, true);
+    }
+}
+
+async function loadPolymarketData(force = false) {
+    const btn = document.getElementById('scan-poly-btn');
+    const icon = document.getElementById('scan-poly-icon');
+    btn.disabled = true;
+    icon.classList.add('fa-spin');
+    try {
+        const [r3, r4, rp] = await Promise.all([
+            fetch(`/api/v1/polymarket/edge3?force_refresh=${force}`),
+            fetch(`/api/v1/polymarket/edge4?force_refresh=${force}`),
+            fetch('/api/v1/polymarket/paper'),
+        ]);
+        if (r3.ok) renderEdge3(await r3.json());
+        if (r4.ok) renderEdge4(await r4.json());
+        if (rp.ok) renderPaperLedger(await rp.json());
+        document.getElementById('poly-last-scan').textContent = `Scanned ${new Date().toLocaleTimeString()}`;
+    } catch (err) {
+        showToast(`Polymarket live scan error: ${err.message}`, true);
+    } finally {
+        btn.disabled = false;
+        icon.classList.remove('fa-spin');
+    }
+}
+
+async function recordPaperTrades() {
+    const btn = document.getElementById('record-paper-btn');
+    btn.disabled = true;
+    try {
+        const res = await fetch('/api/v1/polymarket/paper/record?force_refresh=false', { method: 'POST' });
+        const d = await res.json();
+        showToast(`Paper ledger updated: +${d.edge3_added} Edge 3 (Crypto Buy-NO), +${d.edge4_added} Edge 4 (Equity Short).`);
+        const rp = await fetch('/api/v1/polymarket/paper');
+        if (rp.ok) renderPaperLedger(await rp.json());
+    } catch (err) {
+        showToast(`Failed logging paper trades: ${err.message}`, true);
+    } finally {
+        btn.disabled = false;
+    }
+}
+
+document.addEventListener('DOMContentLoaded', () => {
+    loadPolymarketData(false);
+});
+</script>
+{% endblock %}

@@ -19,69 +19,48 @@ settings = get_settings()
 
 DEFAULT_ACTIVE_STRATEGIES = ["war_rig"]
 
-# Standard descriptions and icons for built-in quants
+# Standard descriptions and icons for active math-named, asset-agnostic quants
 STRATEGY_METADATA = {
     "war_rig": {
-        "name": "War Rig Transmission Engine",
-        "category": "🌟 Flagship Quant Engines (Lion's Strat)",
+        "name": "War Rig Convergence Engine",
+        "category": "🌟 Flagship Quantitative Engine",
         "icon": "fas fa-car-side",
-        "description": "Unified 3-Cylinder Crankshaft: Macro Inflows + Catalyst Twin-Turbo + Microstructure (>=75% conviction).",
+        "description": "Unified 3-Cylinder Crankshaft: Sector Rotation + Catalyst Twin-Turbo + Microstructure (>=75% conviction, >=2.5:1 R/R). Selectable asset class: US Stocks.",
         "is_flagship": True,
     },
-    "stat_arb": {
-        "name": "Stat-Arb APU (Pairs Trading)",
-        "category": "🌟 Flagship Quant Engines (Lion's Strat)",
-        "icon": "fas fa-balance-scale",
-        "description": "Kalman-filtered cointegrated pairs trading with Ornstein-Uhlenbeck mean-reversion.",
-        "is_flagship": True,
-    },
-    "gold_math_scalper": {
-        "name": "Gold Math Scalper",
-        "category": "🟡 Gold & Precious Metals",
-        "icon": "fas fa-coins",
-        "description": "Ornstein-Uhlenbeck micro-scalper with ATR risk management, half-life time exit, and inverse volatility parity sizing.",
-        "is_flagship": False,
-    },
-    "gold_news_sentiment": {
-        "name": "Gold Macro & News Sentiment",
-        "category": "🟡 Gold & Precious Metals",
+    "news_sentiment_momentum": {
+        "name": "News Sentiment Momentum",
+        "category": "📰 Macro & News Momentum",
         "icon": "fas fa-newspaper",
-        "description": "Long/Short XAU based on central bank policy stances, geopolitical safe-haven flow, and sentiment momentum.",
-        "is_flagship": False,
+        "description": "Asset-agnostic DeepSeek news sentiment momentum with 1h/4h/1d trend, VIX/sector rotation guards, and wide 2.2x/4.0x ATR brackets (Gold / US Stocks / Both).",
+        "is_flagship": True,
     },
-    "bong_scalper": {
-        "name": "Bong Scalper",
-        "category": "🚀 Momentum & Scalping",
-        "icon": "fas fa-bolt",
-        "description": "Fast EMA crossover with RSI oscillator confirmation for rapid intraday momentum.",
-        "is_flagship": False,
-    },
-    "dual_hedge": {
-        "name": "Dual Hedge Statistical Hedging",
-        "category": "⚖️ Arbitrage & Hedging",
-        "icon": "fas fa-arrows-split-up-and-left",
-        "description": "Dual-leg statistical hedging state-machine (FLAT -> INITIAL -> HEDGED -> SOLO).",
-        "is_flagship": False,
-    },
-    "mean_reversion": {
-        "name": "Mean Reversion (OU Z-Score)",
-        "category": "🔄 Mean Reversion & Volatility",
+    "ou_mean_reversion": {
+        "name": "OU Statistical Mean Reversion",
+        "category": "🔄 Trend & News Filtered Reversion",
         "icon": "fas fa-wave-square",
-        "description": "Pure Ornstein-Uhlenbeck z-score reversion (buys oversold, sells overbought).",
+        "description": "Ornstein-Uhlenbeck mean reversion with multi-horizon trend detection, news sentiment filter, reversal confirmation, and wide ATR/half-life brackets (Gold / US Stocks / Both).",
         "is_flagship": False,
     },
-    "bollinger_bands": {
-        "name": "Bollinger Bands & RSI Regime",
-        "category": "🔄 Mean Reversion & Volatility",
-        "icon": "fas fa-chart-line",
-        "description": "Bollinger Bands + RSI confirmation with volatility regime adaptation.",
+    "rsi_trend_news": {
+        "name": "RSI Trend & News Reversion",
+        "category": "🔄 Trend & News Filtered Reversion",
+        "icon": "fas fa-sliders",
+        "description": "Unified RSI dip/spike reversion combined with EMA200/HTF trend detection, DeepSeek news sentiment, and sector rotation tailwinds (Gold / US Stocks / Both).",
         "is_flagship": False,
     },
     "volume_exhaustion_reversal": {
-        "name": "Volume Exhaustion Reversal",
-        "category": "🚀 Momentum & Scalping",
+        "name": "Volume Exhaustion + OU Climax Reversal",
+        "category": "📊 Microstructure + OU Reversion",
         "icon": "fas fa-chart-bar",
-        "description": "Swing reversal detected after exceptional-volume directional candle exhaustion.",
+        "description": "H1 high-volume tall-candle climax reversal with rejection-wick / 2-bar exhaustion confirmation and Ornstein-Uhlenbeck (OU) calibrator stretch & equilibrium detection (Gold / US Stocks / Both).",
+        "is_flagship": False,
+    },
+    "climax_m5_snapback": {
+        "name": "MTF H1-Climax -> M5 Top-of-Hour Snapback",
+        "category": "⚡ High-Vol Microstructure Scalper",
+        "icon": "fas fa-bolt",
+        "description": "Multi-timeframe Book 1 scalper: waits for an H1 high-volume climax (OU/RSI stretch) and enters on the HH:00 M5 rejection bar with climax-anchored hard SL, 25% retracement TP, and strict 30m time stop.",
         "is_flagship": False,
     },
 }

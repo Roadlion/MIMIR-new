@@ -202,24 +202,17 @@
                     <div>
                         <label class="block text-xs text-[#8BA4A8] font-mono uppercase mb-1 font-semibold">Select Python Strategy File</label>
                         <select id="pyStrategySelect" class="w-full bg-[#0A161C] border border-[#1A2A30] text-xs text-[#D6E5E3] rounded px-3 py-2 focus:border-[#00A6B2] focus:outline-none font-mono cursor-pointer">
-                            <optgroup label="🌟 Flagship Quant Engines (Lion's Strat)">
-                                <option value="war_rig">War Rig Transmission Engine (war_rig.py)</option>
-                                <option value="stat_arb">Stat-Arb APU Pairs Trading (stat_arb.py)</option>
+                            <optgroup label="🌟 Flagship &amp; Macro Engines">
+                                <option value="war_rig">War Rig Convergence Engine (war_rig.py)</option>
+                                <option value="news_sentiment_momentum">News Sentiment Momentum (news_sentiment_momentum.py)</option>
                             </optgroup>
-                            <optgroup label="🟡 Gold & Precious Metals (strategies/gold/)">
-                                <option value="gold_math_scalper">Gold Math Scalper (gold_math_scalper.py)</option>
-                                <option value="gold_news_sentiment">Gold Macro &amp; News Sentiment (gold_news_sentiment.py)</option>
+                            <optgroup label="🔄 Trend &amp; News Filtered Reversion">
+                                <option value="ou_mean_reversion" selected>OU Statistical Mean Reversion (ou_mean_reversion.py)</option>
+                                <option value="rsi_trend_news">RSI Trend &amp; News Reversion (rsi_trend_news.py)</option>
                             </optgroup>
-                            <optgroup label="🚀 Momentum & Scalping (strategies/momentum/)">
-                                <option value="bong_scalper" selected>Fast EMA Momentum Scalper (bong_scalper.py)</option>
-                                <option value="volume_exhaustion_reversal">Volume Exhaustion Reversal (volume_exhaustion.py)</option>
-                            </optgroup>
-                            <optgroup label="🔄 Mean Reversion & Volatility (strategies/mean_reversion/)">
-                                <option value="mean_reversion">Mean Reversion OU Z-Score (ou_mean_reversion.py)</option>
-                                <option value="bollinger_bands">Bollinger Bands &amp; RSI Regime (bollinger_rsi.py)</option>
-                            </optgroup>
-                            <optgroup label="⚖️ Arbitrage & Hedging (strategies/arbitrage/)">
-                                <option value="dual_hedge">Dual Hedge Statistical Hedging (dual_hedge.py)</option>
+                            <optgroup label="📊 Microstructure Reversal">
+                                <option value="volume_exhaustion_reversal">Volume Exhaustion + OU Reversal (volume_exhaustion.py)</option>
+                                <option value="climax_m5_snapback">MTF H1-Climax M5 Snapback (climax_m5_snapback.py)</option>
                             </optgroup>
                         </select>
                         <span class="text-[10px] text-[#4A6A70] font-mono mt-1 block">Auto-detected from <code class="text-[#00E5F2]">bong_strats/strategies/*.py</code></span>
@@ -887,7 +880,7 @@
                     const opt = document.createElement('option');
                     opt.value = strat.id;
                     opt.innerText = `${strat.name} (${strat.id}.py)`;
-                    if (prevSelected ? strat.id === prevSelected : strat.id === 'bong_scalper') {
+                    if (prevSelected ? strat.id === prevSelected : strat.id === 'ou_mean_reversion') {
                         opt.selected = true;
                     }
                     optgroup.appendChild(opt);

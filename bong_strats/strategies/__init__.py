@@ -1,22 +1,19 @@
 # bong_strats/strategies/__init__.py
 """
-MIMIR Strategy Hub: Organized Topic Modules
+MIMIR Strategy Hub: Clean Math-Named, Asset-Agnostic Quantitative Strategies
 """
-from .gold import GoldMathScalperStrategy, GoldNewsSentimentStrategy
-from .momentum import BongScalperStrategy, VolumeExhaustionReversalStrategy, OrderFlowScalperStrategy
-from .mean_reversion import MeanReversionStrategy, BollingerBandStrategy
-from .arbitrage import DualHedgeStrategy, PairStatArbitrageStrategy
 from .flagship import WarRigStrategy
+from .sentiment import NewsSentimentMomentumStrategy
+from .mean_reversion import OUMeanReversionStrategy, RSITrendNewsStrategy, ClimaxM5SnapbackStrategy
+from .momentum import VolumeExhaustionReversalStrategy
+from .arbitrage import PairStatArbitrageStrategy
 
 __all__ = [
-    "GoldMathScalperStrategy",
-    "GoldNewsSentimentStrategy",
-    "BongScalperStrategy",
-    "VolumeExhaustionReversalStrategy",
-    "OrderFlowScalperStrategy",
-    "MeanReversionStrategy",
-    "BollingerBandStrategy",
-    "DualHedgeStrategy",
-    "PairStatArbitrageStrategy",
     "WarRigStrategy",
+    "NewsSentimentMomentumStrategy",
+    "OUMeanReversionStrategy",
+    "RSITrendNewsStrategy",
+    "ClimaxM5SnapbackStrategy",
+    "VolumeExhaustionReversalStrategy",
+    "PairStatArbitrageStrategy",
 ]

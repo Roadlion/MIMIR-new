@@ -152,7 +152,7 @@ def get_backtest_history():
 
 # --- Python Strategy Backtest Endpoints ---
 class StrategyBacktestRequest(BaseModel):
-    strategy_id: str = Field(..., example="bong_scalper")
+    strategy_id: str = Field(..., example="ou_mean_reversion")
     tickers: str = Field("XAUUSD", example="XAUUSD, EURUSD")
     timeframe: str = Field("1h", example="1h")
     start_date: Optional[str] = Field(None, example="2026-08-01")

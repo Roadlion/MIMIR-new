@@ -1,7 +1,9 @@
 # backend/app/database.py
+import time
 import psycopg2
+import psycopg2.extensions
 from psycopg2.extras import RealDictCursor
-from psycopg2.pool import ThreadedConnectionPool
+from psycopg2.pool import ThreadedConnectionPool, PoolError
 from .config import get_settings
 
 settings = get_settings()
@@ -49,6 +51,11 @@ class _PoolProxy:
         if conn is not None and pool is not None:
             try:
                 if not conn.closed:
+                    try:
+                        if conn.status != psycopg2.extensions.STATUS_READY:
+                            conn.rollback()
+                    except Exception:
+                        pass
                     pool.putconn(conn)
                 else:
                     pool.putconn(conn, close=True)
@@ -64,13 +71,13 @@ def _get_pool():
     if _pool is None:
         _pool = ThreadedConnectionPool(
             minconn=2,
-            maxconn=10,
+            maxconn=25,
             host=settings.db_host,
             port=settings.db_port,
             dbname=settings.db_name,
             user=settings.db_user,
             password=settings.db_password,
-            connect_timeout=3,
+            connect_timeout=5,
             options="-c zero_damaged_pages=on",
         )
     return _pool
@@ -81,40 +88,50 @@ def _get_dict_pool():
     if _dict_pool is None:
         _dict_pool = ThreadedConnectionPool(
             minconn=2,
-            maxconn=10,
+            maxconn=25,
             host=settings.db_host,
             port=settings.db_port,
             dbname=settings.db_name,
             user=settings.db_user,
             password=settings.db_password,
-            connect_timeout=3,
+            connect_timeout=5,
             cursor_factory=RealDictCursor,
             options="-c zero_damaged_pages=on",
         )
     return _dict_pool
 
 
+def _checkout_from_pool(pool):
+    """Checkout a connection from the pool with bounded retry if temporarily exhausted."""
+    deadline = time.monotonic() + 8.0
+    last_err = None
+    while True:
+        try:
+            conn = pool.getconn()
+            while conn.closed:
+                try:
+                    pool.putconn(conn, close=True)
+                except Exception:
+                    pass
+                conn = pool.getconn()
+            try:
+                if conn.status != psycopg2.extensions.STATUS_READY:
+                    conn.rollback()
+            except Exception:
+                pass
+            return _PoolProxy(conn, pool)
+        except PoolError as err:
+            last_err = err
+            if time.monotonic() >= deadline:
+                raise last_err
+            time.sleep(0.05)
+
+
 def get_db_connection():
     """Get a healthy connection from the pool. Call conn.close() or use `with get_db_connection() as conn:` to return it."""
-    pool = _get_pool()
-    conn = pool.getconn()
-    while conn.closed:
-        try:
-            pool.putconn(conn, close=True)
-        except Exception:
-            pass
-        conn = pool.getconn()
-    return _PoolProxy(conn, pool)
+    return _checkout_from_pool(_get_pool())
 
 
 def get_db_connection_dict():
     """Get a healthy RealDictCursor connection from the pool. Call conn.close() or use `with get_db_connection_dict() as conn:` to return it."""
-    pool = _get_dict_pool()
-    conn = pool.getconn()
-    while conn.closed:
-        try:
-            pool.putconn(conn, close=True)
-        except Exception:
-            pass
-        conn = pool.getconn()
-    return _PoolProxy(conn, pool)
+    return _checkout_from_pool(_get_dict_pool())

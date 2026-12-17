@@ -13,6 +13,12 @@ from backend.app.analytics.user_strategies.indicators import (
     compute_atr,
     compute_bollinger_features,
     compute_volatility_regime,
+    compute_yang_zhang_volatility,
+    compute_kaufman_efficiency_ratio,
+    compute_vol_percentile_rank,
+    build_1y_yz_baseline,
+    compute_multi_horizon_comparator,
+    analyze_regime_with_confidence,
 )
 
 __all__ = [
@@ -25,4 +31,10 @@ __all__ = [
     "compute_atr",
     "compute_bollinger_features",
     "compute_volatility_regime",
+    "compute_yang_zhang_volatility",
+    "compute_kaufman_efficiency_ratio",
+    "compute_vol_percentile_rank",
+    "build_1y_yz_baseline",
+    "compute_multi_horizon_comparator",
+    "analyze_regime_with_confidence",
 ]

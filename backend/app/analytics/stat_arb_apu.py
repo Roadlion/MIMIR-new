@@ -214,8 +214,8 @@ def fetch_pair_prices(ticker1: str, ticker2: str, bars: int = 120) -> Optional[p
     # 1. Try MT5
     try:
         import MetaTrader5 as mt5
-        if mt5.terminal_info() is not None or mt5.initialize():
-            from ..integration.mt5_executor import resolve_broker_symbol
+        from ..integration.mt5_executor import initialize_mt5, resolve_broker_symbol
+        if initialize_mt5():
             b1 = resolve_broker_symbol(ticker1)
             b2 = resolve_broker_symbol(ticker2)
             if b1 and b2:

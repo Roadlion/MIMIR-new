@@ -442,46 +442,46 @@ def run_niche_scan():
 
 async def start_price_loop():
     """5-minute async loop for fetching 1-minute prices (throttled to 20m off-market)."""
-    await asyncio.sleep(5)  # Stagger startup
-    while True:
+    await _interruptible_sleep(30)  # Stagger startup so UI loads first
+    while not _shutdown_event.is_set():
         try:
             await asyncio.to_thread(run_price_fetch_cycle)
             await asyncio.to_thread(trim_process_memory)
         except Exception as e:
             print(f"[BG_WORKER] Error in price loop: {e}")
         sleep_sec = 300 if is_us_market_active() else 1200
-        await asyncio.sleep(sleep_sec)
+        await _interruptible_sleep(sleep_sec)
 
 
 async def start_scrape_loop():
     """5-minute async loop for scraping fresh articles (no heavy LLM work)."""
-    await asyncio.sleep(15)  # Stagger startup
-    while True:
+    await _interruptible_sleep(45)  # Stagger startup
+    while not _shutdown_event.is_set():
         try:
             await asyncio.to_thread(run_scrape_cycle)
             await asyncio.to_thread(trim_process_memory)
         except Exception as e:
             print(f"[BG_WORKER] Error in scrape loop: {e}")
-        await asyncio.sleep(300)  # every 5 minutes
+        await _interruptible_sleep(300)  # every 5 minutes
 
 
 async def start_sentiment_loop():
-    """5-minute async loop for sentiment pipeline (smaller batches for fine velocity calculations)."""
-    await asyncio.sleep(30)  # Stagger startup
-    while True:
+    """15-minute async loop for sentiment pipeline & Stat-Arb niche scan."""
+    await _interruptible_sleep(60)  # Stagger startup
+    while not _shutdown_event.is_set():
         try:
             await asyncio.to_thread(run_sentiment_cycle)
             await asyncio.to_thread(trim_process_memory)
         except Exception as e:
             print(f"[BG_WORKER] Error in sentiment loop: {e}")
-        await asyncio.sleep(300)  # accelerated to 5 minutes
+        await _interruptible_sleep(900)  # every 15 minutes
 
 
 async def start_signal_fusion_loop():
     """10-minute async loop scanning price and sentiment exclusively through the War Rig Transmission Engine (throttled to 30m off-market)."""
-    await asyncio.sleep(45)  # Stagger startup
+    await _interruptible_sleep(75)  # Stagger startup
     from ..analytics.signal_fusion import scan_all_tickers
-    while True:
+    while not _shutdown_event.is_set():
         try:
             print("[BG_WORKER] Starting War Rig Single-Shaft Transmission Scan...")
             await asyncio.to_thread(scan_all_tickers)
@@ -489,7 +489,7 @@ async def start_signal_fusion_loop():
         except Exception as e:
             print(f"[BG_WORKER] Error in War Rig Transmission loop: {e}")
         sleep_sec = 600 if is_us_market_active() else 1800
-        await asyncio.sleep(sleep_sec)
+        await _interruptible_sleep(sleep_sec)
 
 
 async def start_fundamentals_loop():
@@ -603,12 +603,12 @@ async def start_sitrep_and_macro_monitor_loop():
     3. Schedules 09:00 ET Pre-Market Briefing and 16:30 ET Post-Market Wrap.
     4. Compiles automated 12-hour periodic Sit Reps.
     """
-    await asyncio.sleep(20)  # Startup delay
+    await _interruptible_sleep(90)  # Startup delay
     from zoneinfo import ZoneInfo
     from ..analytics.narrative_tracker import update_active_narratives
     from ..services.sitrep_service import compile_sitrep, evaluate_macro_shocks, compile_session_briefing
 
-    last_sitrep_time = datetime.now() - timedelta(hours=12) # force immediate compile on boot
+    last_sitrep_time = datetime.now() - timedelta(hours=11, minutes=50)  # Defer first sitrep ~10m after boot
     last_premarket_date = None
     last_postmarket_date = None
 

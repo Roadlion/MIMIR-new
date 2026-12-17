@@ -110,52 +110,189 @@
                 <span class="text-[10px] font-mono text-[#4A6A70]">Micro-lot Safe</span>
             </div>
 
-            <!-- Strategy Selection -->
-            <div>
-                <label class="block text-xs font-mono text-[#4A6A70] mb-1">Primary Strategy Engine</label>
-                <select id="cfgStrategy" class="w-full bg-[#111A20] border border-[#1A2A30] rounded-lg px-3 py-2 text-xs font-mono text-[#D6E5E3] focus:border-[#00A6B2] focus:outline-none">
-                    <option value="gold_math_scalper" selected>🏆 Gold Math Scalper (OU + Dynamic ATR Stops)</option>
-                    <option value="gold_news_sentiment">📰 Gold Macro & News Sentiment (Asymmetric Long/Short)</option>
-                    <option value="order_flow_scalper">⚡ Order-Flow Momentum Sweep (BVC + Live Ticks)</option>
-                </select>
-                <p class="text-[10px] text-[#4A6A70] mt-1 font-mono">Or enable multiple concurrent strategies below (each isolated by magic number).</p>
-            </div>
-
-            <!-- Concurrent Strategy Slots -->
+            <!-- Strategies to Run (Multi-Select) -->
             <div class="bg-[#060D11] border border-[#1A2A30] rounded-lg p-3 space-y-2">
-                <div class="flex items-center justify-between">
-                    <span class="text-[11px] font-mono font-bold text-[#00A6B2] uppercase">Concurrent Strategy Slots</span>
-                    <span class="text-[10px] font-mono text-[#4A6A70]">Magic Isolated</span>
+                <div class="flex items-center justify-between flex-wrap gap-1.5">
+                    <span class="text-[11px] font-mono font-bold text-[#00A6B2] uppercase">Strategies &amp; Market Target</span>
+                    <div class="flex items-center gap-1">
+                        <button type="button" onclick="applyMarketPreset('SPLIT')" class="px-1.5 py-0.5 rounded text-[9px] font-mono bg-[#00A6B2]/15 text-[#00A6B2] border border-[#00A6B2]/30 hover:bg-[#00A6B2]/25" title="Two-Book Split: War Rig & News Sentiment -> US Stocks (Fundamental), OU/RSI/Vol-Exhaust -> HIGH VOL (Commodities/Crypto/Futures)">⚡ Two-Book</button>
+                        <button type="button" onclick="applyMarketPreset('HIGH_VOL')" class="px-1.5 py-0.5 rounded text-[9px] font-mono bg-rose-500/15 text-rose-400 border border-rose-500/30 hover:bg-rose-500/25" title="Route active trading strategies to High-Vol Commodities, Crypto & Futures">🔥 High-Vol</button>
+                        <button type="button" onclick="applyMarketPreset('US_STOCKS')" class="px-1.5 py-0.5 rounded text-[9px] font-mono bg-cyan-500/15 text-cyan-400 border border-cyan-500/30 hover:bg-cyan-500/25" title="Route strategies to US Company Assets">🇺🇸 All US</button>
+                    </div>
                 </div>
-                <div class="grid grid-cols-12 gap-2 items-center text-[11px] font-mono">
-                    <label class="col-span-6 flex items-center gap-1.5 text-[#D6E5E3] cursor-pointer">
-                        <input type="checkbox" id="slot_gold_math_scalper_enabled" checked class="accent-[#00A6B2]">
-                        <span>Gold Math (202609)</span>
-                    </label>
-                    <select id="slot_gold_math_scalper_tf" class="col-span-3 bg-[#111A20] border border-[#1A2A30] rounded px-1.5 py-1 text-[10px] text-[#D6E5E3]">
-                        <option value="M1" selected>M1</option><option value="M5">M5</option><option value="M15">M15</option><option value="M30">M30</option>
-                    </select>
-                    <input type="number" id="slot_gold_math_scalper_lot" value="0.01" step="0.01" min="0.01" class="col-span-3 bg-[#111A20] border border-[#1A2A30] rounded px-1.5 py-1 text-[10px] text-[#D6E5E3]">
+                <div class="grid grid-cols-12 gap-1.5 text-[9px] font-mono text-[#4A6A70] uppercase px-0.5">
+                    <span class="col-span-5">Math Strategy (ID)</span>
+                    <span class="col-span-3">Asset Class</span>
+                    <span class="col-span-2">TF</span>
+                    <span class="col-span-2">Lot</span>
                 </div>
-                <div class="grid grid-cols-12 gap-2 items-center text-[11px] font-mono">
-                    <label class="col-span-6 flex items-center gap-1.5 text-[#D6E5E3] cursor-pointer">
-                        <input type="checkbox" id="slot_gold_news_sentiment_enabled" class="accent-[#00A6B2]">
-                        <span>News Sent (202610)</span>
+
+                <!-- 1. War Rig 3-Cylinder Convergence [WR · 202409] -->
+                <div class="grid grid-cols-12 gap-1.5 items-center text-[11px] font-mono pb-2 border-b border-[#1A2A30]/70">
+                    <label class="col-span-5 flex items-center gap-1 text-[#D6E5E3] cursor-pointer" title="War Rig 3-Cylinder Convergence (Sector Rotation + Catalyst V8 + Microstructure >=75% Conv, >=2.5:1 R/R)">
+                        <input type="checkbox" id="slot_war_rig_enabled" checked class="accent-[#00A6B2]">
+                        <span class="truncate font-bold text-cyan-300">War Rig Conv.</span>
+                        <span class="px-1 py-0.2 rounded text-[8px] font-bold bg-cyan-500/15 text-cyan-300 border border-cyan-500/30" title="MT5 Expert ID: 202409">WR</span>
                     </label>
-                    <select id="slot_gold_news_sentiment_tf" class="col-span-3 bg-[#111A20] border border-[#1A2A30] rounded px-1.5 py-1 text-[10px] text-[#D6E5E3]">
-                        <option value="M1">M1</option><option value="M5">M5</option><option value="M15" selected>M15</option><option value="M30">M30</option>
+                    <select id="slot_war_rig_market" class="col-span-3 bg-[#111A20] border border-[#1A2A30] rounded px-1 py-1 text-[10px] text-cyan-300">
+                        <option value="US_STOCKS" selected>🇺🇸 US STOCKS</option>
                     </select>
-                    <input type="number" id="slot_gold_news_sentiment_lot" value="0.01" step="0.01" min="0.01" class="col-span-3 bg-[#111A20] border border-[#1A2A30] rounded px-1.5 py-1 text-[10px] text-[#D6E5E3]">
+                    <select id="slot_war_rig_tf" class="col-span-2 bg-[#111A20] border border-[#1A2A30] rounded px-1 py-1 text-[10px] text-[#D6E5E3]">
+                        <option value="D1" selected>D1</option><option value="H4">H4</option><option value="H1">H1</option>
+                    </select>
+                    <input type="number" id="slot_war_rig_lot" value="0.01" step="0.01" min="0.01" class="col-span-2 bg-[#111A20] border border-[#1A2A30] rounded px-1 py-1 text-[10px] text-[#D6E5E3]">
                 </div>
-                <div class="grid grid-cols-12 gap-2 items-center text-[11px] font-mono">
-                    <label class="col-span-6 flex items-center gap-1.5 text-[#D6E5E3] cursor-pointer">
-                        <input type="checkbox" id="slot_order_flow_scalper_enabled" class="accent-[#00A6B2]">
-                        <span>Order Flow (202611)</span>
+
+                <!-- 2. News Sentiment Momentum [NS · 202610] -->
+                <div class="grid grid-cols-12 gap-1.5 items-center text-[11px] font-mono pb-2 border-b border-[#1A2A30]/70">
+                    <label class="col-span-5 flex items-center gap-1 text-[#D6E5E3] cursor-pointer" title="DeepSeek News Sentiment Momentum (2.2x SL / 4.0x TP, News-Session + VIX + Sector Rotation, ZERO Forex)">
+                        <input type="checkbox" id="slot_news_sentiment_momentum_enabled" checked class="accent-[#00A6B2]">
+                        <span class="truncate">News Sentiment</span>
+                        <span class="px-1 py-0.2 rounded text-[8px] font-bold bg-purple-500/15 text-purple-400 border border-purple-500/30" title="MT5 Expert ID: 202610">NS</span>
                     </label>
-                    <select id="slot_order_flow_scalper_tf" class="col-span-3 bg-[#111A20] border border-[#1A2A30] rounded px-1.5 py-1 text-[10px] text-[#D6E5E3]">
-                        <option value="M1" selected>M1</option><option value="M5">M5</option><option value="M15">M15</option><option value="M30">M30</option>
+                    <select id="slot_news_sentiment_momentum_market" class="col-span-3 bg-[#111A20] border border-[#1A2A30] rounded px-1 py-1 text-[10px] text-cyan-300">
+                        <option value="US_STOCKS" selected>🇺🇸 US STOCKS</option>
+                        <option value="HIGH_VOL">🔥 HIGH VOL</option>
+                        <option value="GOLD">🟡 GOLD</option>
+                        <option value="BOTH">🌐 BOTH</option>
                     </select>
-                    <input type="number" id="slot_order_flow_scalper_lot" value="0.01" step="0.01" min="0.01" class="col-span-3 bg-[#111A20] border border-[#1A2A30] rounded px-1.5 py-1 text-[10px] text-[#D6E5E3]">
+                    <select id="slot_news_sentiment_momentum_tf" class="col-span-2 bg-[#111A20] border border-[#1A2A30] rounded px-1 py-1 text-[10px] text-[#D6E5E3]">
+                        <option value="H1">H1</option><option value="H4">H4</option><option value="D1" selected>D1</option><option value="M30">M30</option>
+                    </select>
+                    <input type="number" id="slot_news_sentiment_momentum_lot" value="0.01" step="0.01" min="0.01" class="col-span-2 bg-[#111A20] border border-[#1A2A30] rounded px-1 py-1 text-[10px] text-[#D6E5E3]">
+                </div>
+
+                <!-- 3. OU Mean Reversion (Trend + News) [OU · 202613] -->
+                <div class="space-y-1.5 pb-2 border-b border-[#1A2A30]/70">
+                    <div class="grid grid-cols-12 gap-1.5 items-center text-[11px] font-mono">
+                        <label class="col-span-5 flex items-center gap-1 text-[#D6E5E3] cursor-pointer" title="Ornstein-Uhlenbeck Mean Reversion with HTF Trend, News Filter, Reversal Confirm, and Wide 1.8x/3.2x ATR">
+                            <input type="checkbox" id="slot_ou_mean_reversion_enabled" checked class="accent-[#00A6B2]">
+                            <span class="truncate">OU MeanRev</span>
+                            <span class="px-1 py-0.2 rounded text-[8px] font-bold bg-sky-500/15 text-sky-400 border border-sky-500/30" title="MT5 Expert ID: 202613">OU</span>
+                        </label>
+                        <select id="slot_ou_mean_reversion_market" class="col-span-3 bg-[#111A20] border border-[#1A2A30] rounded px-1 py-1 text-[10px] text-rose-300">
+                            <option value="HIGH_VOL" selected>🔥 HIGH VOL</option>
+                            <option value="GOLD">🟡 GOLD</option>
+                            <option value="US_STOCKS">🇺🇸 US STOCKS</option>
+                            <option value="BOTH">🌐 BOTH</option>
+                        </select>
+                        <select id="slot_ou_mean_reversion_tf" class="col-span-2 bg-[#111A20] border border-[#1A2A30] rounded px-1 py-1 text-[10px] text-[#D6E5E3]">
+                            <option value="M15">M15</option><option value="M30" selected>M30</option><option value="H1">H1</option><option value="H4">H4</option>
+                        </select>
+                        <input type="number" id="slot_ou_mean_reversion_lot" value="0.01" step="0.01" min="0.01" class="col-span-2 bg-[#111A20] border border-[#1A2A30] rounded px-1 py-1 text-[10px] text-[#D6E5E3]">
+                    </div>
+                    <div class="grid grid-cols-2 gap-2 pl-4 text-[9px] font-mono text-[#4A6A70]">
+                        <div>
+                            <label class="block">Z-Long</label>
+                            <input type="number" id="slot_ou_mean_reversion_zlong" value="1.65" step="0.05" min="1.0" max="4.0" class="w-full bg-[#111A20] border border-[#1A2A30] rounded px-1.5 py-0.5 text-[10px] text-[#D6E5E3]">
+                        </div>
+                        <div>
+                            <label class="block">Z-Short</label>
+                            <input type="number" id="slot_ou_mean_reversion_zshort" value="1.65" step="0.05" min="1.0" max="4.0" class="w-full bg-[#111A20] border border-[#1A2A30] rounded px-1.5 py-0.5 text-[10px] text-[#D6E5E3]">
+                        </div>
+                    </div>
+                </div>
+
+                <!-- 4. RSI Trend & News Reversion [RT · 202615] -->
+                <div class="grid grid-cols-12 gap-1.5 items-center text-[11px] font-mono pb-2 border-b border-[#1A2A30]/70">
+                    <label class="col-span-5 flex items-center gap-1 text-[#D6E5E3] cursor-pointer" title="Unified RSI Reversion + EMA200/HTF Trend Detection + DeepSeek News Sentiment + Sector Rotation">
+                        <input type="checkbox" id="slot_rsi_trend_news_enabled" checked class="accent-[#00A6B2]">
+                        <span class="truncate">RSI Trend+News</span>
+                        <span class="px-1 py-0.2 rounded text-[8px] font-bold bg-indigo-500/15 text-indigo-400 border border-indigo-500/30" title="MT5 Expert ID: 202615">RT</span>
+                    </label>
+                    <select id="slot_rsi_trend_news_market" class="col-span-3 bg-[#111A20] border border-[#1A2A30] rounded px-1 py-1 text-[10px] text-rose-300">
+                        <option value="HIGH_VOL" selected>🔥 HIGH VOL</option>
+                        <option value="GOLD">🟡 GOLD</option>
+                        <option value="US_STOCKS">🇺🇸 US STOCKS</option>
+                        <option value="BOTH">🌐 BOTH</option>
+                    </select>
+                    <select id="slot_rsi_trend_news_tf" class="col-span-2 bg-[#111A20] border border-[#1A2A30] rounded px-1 py-1 text-[10px] text-[#D6E5E3]">
+                        <option value="M30" selected>M30</option><option value="H1">H1</option><option value="H4">H4</option>
+                    </select>
+                    <input type="number" id="slot_rsi_trend_news_lot" value="0.01" step="0.01" min="0.01" class="col-span-2 bg-[#111A20] border border-[#1A2A30] rounded px-1 py-1 text-[10px] text-[#D6E5E3]">
+                </div>
+
+                <!-- 5. Volume Exhaustion + OU Climax Reversal [VE · 202614] -->
+                <div class="grid grid-cols-12 gap-1.5 items-center text-[11px] font-mono pb-2 border-b border-[#1A2A30]/70">
+                    <label class="col-span-5 flex items-center gap-1 text-[#D6E5E3] cursor-pointer" title="H1 High-Volume Tall Candle Climax Reversal with OU Calibrator Stretch/Stationarity Detection (Book 1 High-Vol)">
+                        <input type="checkbox" id="slot_volume_exhaustion_reversal_enabled" checked class="accent-[#00A6B2]">
+                        <span class="truncate">Vol Exhaust+OU</span>
+                        <span class="px-1 py-0.2 rounded text-[8px] font-bold bg-rose-500/15 text-rose-400 border border-rose-500/30" title="MT5 Expert ID: 202614">VE</span>
+                    </label>
+                    <select id="slot_volume_exhaustion_reversal_market" class="col-span-3 bg-[#111A20] border border-[#1A2A30] rounded px-1 py-1 text-[10px] text-rose-300">
+                        <option value="HIGH_VOL" selected>🔥 HIGH VOL</option>
+                        <option value="GOLD">🟡 GOLD</option>
+                        <option value="US_STOCKS">🇺🇸 US STOCKS</option>
+                        <option value="BOTH">🌐 BOTH</option>
+                    </select>
+                    <select id="slot_volume_exhaustion_reversal_tf" class="col-span-2 bg-[#111A20] border border-[#1A2A30] rounded px-1 py-1 text-[10px] text-[#D6E5E3]">
+                        <option value="M30">M30</option><option value="H1" selected>H1</option><option value="H4">H4</option>
+                    </select>
+                    <input type="number" id="slot_volume_exhaustion_reversal_lot" value="0.01" step="0.01" min="0.01" class="col-span-2 bg-[#111A20] border border-[#1A2A30] rounded px-1 py-1 text-[10px] text-[#D6E5E3]">
+                </div>
+
+                <!-- 6. MTF H1-Climax -> M5 Top-of-Hour Snapback [CS · 202619] -->
+                <div class="grid grid-cols-12 gap-1.5 items-center text-[11px] font-mono pb-1.5">
+                    <label class="col-span-5 flex items-center gap-1 text-[#D6E5E3] cursor-pointer" title="MTF H1 High-Vol Climax -> M5 :00 Rejection -> :05 Snapback Entry (25% H1 Retrace TP, Climax-Anchored SL, Strict 30m Time Stop)">
+                        <input type="checkbox" id="slot_climax_m5_snapback_enabled" checked class="accent-[#00A6B2]">
+                        <span class="truncate text-amber-300 font-bold">M5 Snapback</span>
+                        <span class="px-1 py-0.2 rounded text-[8px] font-bold bg-amber-500/15 text-amber-300 border border-amber-500/30" title="MT5 Expert ID: 202619">CS</span>
+                    </label>
+                    <select id="slot_climax_m5_snapback_market" class="col-span-3 bg-[#111A20] border border-[#1A2A30] rounded px-1 py-1 text-[10px] text-rose-300">
+                        <option value="HIGH_VOL" selected>🔥 HIGH VOL</option>
+                        <option value="GOLD">🟡 GOLD</option>
+                        <option value="US_STOCKS">🇺🇸 US STOCKS</option>
+                        <option value="BOTH">🌐 BOTH</option>
+                    </select>
+                    <select id="slot_climax_m5_snapback_tf" class="col-span-2 bg-[#111A20] border border-[#1A2A30] rounded px-1 py-1 text-[10px] text-[#D6E5E3]">
+                        <option value="M5" selected>M5</option>
+                    </select>
+                    <input type="number" id="slot_climax_m5_snapback_lot" value="0.01" step="0.01" min="0.01" class="col-span-2 bg-[#111A20] border border-[#1A2A30] rounded px-1 py-1 text-[10px] text-[#D6E5E3]">
+                </div>
+
+                <!-- Live Sector Rotation & Defensive Shift Indicator -->
+                <div class="pt-2 border-t border-[#1A2A30]/80">
+                    <div class="bg-[#0A1318] border border-[#16252C] rounded px-2 py-1.5 text-[9px] font-mono space-y-0.5">
+                        <div class="flex items-center justify-between">
+                            <span class="text-[#4A6A70] uppercase"><i class="fas fa-sync-alt mr-1 text-amber-400"></i>Sector Rotation Flow</span>
+                            <span id="sectorRotationBadge" class="px-1.5 py-0.2 rounded font-bold bg-zinc-800 text-zinc-300 border border-zinc-700">CHECKING...</span>
+                        </div>
+                        <div id="sectorRotationSummary" class="text-[9px] text-[#8AA4A0] truncate">Monitoring Growth (XLK/XLY/XLC) vs Defensives (XLP/XLU/XLV)...</div>
+                    </div>
+                </div>
+
+                <!-- MT5 Strategy Expert ID Reference Legend -->
+                <div class="pt-2 border-t border-[#1A2A30]/80 space-y-1">
+                    <div class="flex items-center justify-between text-[9px] font-mono text-[#4A6A70] uppercase">
+                        <span><i class="fas fa-id-badge mr-1 text-[#00A6B2]"></i>Active Strategy Codes (Zero Forex)</span>
+                        <span>Prefix_Date_Time_UID</span>
+                    </div>
+                    <div class="grid grid-cols-2 gap-1 text-[9px] font-mono">
+                        <div class="bg-[#0A1318] border border-[#16252C] rounded px-1.5 py-1 flex items-center justify-between">
+                            <span class="text-cyan-300 font-bold">WR · 202409</span>
+                            <span class="text-[#A0B4B0]">War Rig Conv.</span>
+                        </div>
+                        <div class="bg-[#0A1318] border border-[#16252C] rounded px-1.5 py-1 flex items-center justify-between">
+                            <span class="text-purple-400 font-bold">NS · 202610</span>
+                            <span class="text-[#A0B4B0]">News Sentiment</span>
+                        </div>
+                        <div class="bg-[#0A1318] border border-[#16252C] rounded px-1.5 py-1 flex items-center justify-between">
+                            <span class="text-sky-400 font-bold">OU · 202613</span>
+                            <span class="text-[#A0B4B0]">OU MeanRev</span>
+                        </div>
+                        <div class="bg-[#0A1318] border border-[#16252C] rounded px-1.5 py-1 flex items-center justify-between">
+                            <span class="text-indigo-400 font-bold">RT · 202615</span>
+                            <span class="text-[#A0B4B0]">RSI Trend+News</span>
+                        </div>
+                        <div class="bg-[#0A1318] border border-[#16252C] rounded px-1.5 py-1 flex items-center justify-between">
+                            <span class="text-rose-400 font-bold">VE · 202614</span>
+                            <span class="text-[#A0B4B0]">Vol Exhaust+OU</span>
+                        </div>
+                        <div class="bg-[#0A1318] border border-[#16252C] rounded px-1.5 py-1 flex items-center justify-between">
+                            <span class="text-amber-300 font-bold">CS · 202619</span>
+                            <span class="text-[#A0B4B0]">M5 Snapback</span>
+                        </div>
+                    </div>
                 </div>
 
                 <!-- Global Account Risk Caps -->
@@ -166,7 +303,7 @@
                     </div>
                     <div>
                         <label class="block text-[9px] font-mono text-[#4A6A70]">Max Open Pos</label>
-                        <input type="number" id="cfgMaxTotalPos" value="3" step="1" min="1" class="w-full bg-[#111A20] border border-[#1A2A30] rounded px-2 py-1 text-[10px] font-mono text-amber-400">
+                        <input type="number" id="cfgMaxTotalPos" value="8" step="1" min="1" class="w-full bg-[#111A20] border border-[#1A2A30] rounded px-2 py-1 text-[10px] font-mono text-amber-400">
                     </div>
                     <div>
                         <label class="block text-[9px] font-mono text-[#4A6A70]">Loss Guard ($)</label>
@@ -175,42 +312,20 @@
                 </div>
             </div>
 
-            <!-- Symbol -->
-            <div class="grid grid-cols-2 gap-3">
+            <!-- Symbol & Execution Limits -->
+            <div class="grid grid-cols-3 gap-3">
                 <div>
                     <label class="block text-xs font-mono text-[#4A6A70] mb-1">Symbol</label>
                     <input type="text" id="cfgSymbol" value="XAUUSD" class="w-full bg-[#111A20] border border-[#1A2A30] rounded-lg px-3 py-2 text-xs font-mono text-[#D6E5E3] focus:border-[#00A6B2] focus:outline-none">
                 </div>
                 <div>
-                    <label class="block text-xs font-mono text-[#4A6A70] mb-1">Timeframe</label>
-                    <select id="cfgTimeframe" class="w-full bg-[#111A20] border border-[#1A2A30] rounded-lg px-3 py-2 text-xs font-mono text-[#D6E5E3] focus:border-[#00A6B2] focus:outline-none">
-                        <option value="M1" selected>1 Minute (M1)</option>
-                        <option value="M5">5 Minutes (M5)</option>
-                        <option value="M15">15 Minutes (M15)</option>
-                        <option value="M30">30 Minutes (M30)</option>
-                        <option value="H1">1 Hour (H1)</option>
-                        <option value="H4">4 Hours (H4)</option>
-                        <option value="D1">1 Day (D1)</option>
-                    </select>
-                </div>
-            </div>
-
-            <!-- Volume / Lot Size -->
-            <div class="grid grid-cols-2 gap-3">
-                <div>
-                    <label class="block text-xs font-mono text-[#4A6A70] mb-1">Lot Size (Volume)</label>
-                    <input type="number" step="0.01" min="0.01" id="cfgLotSize" value="0.01" class="w-full bg-[#111A20] border border-[#1A2A30] rounded-lg px-3 py-2 text-xs font-mono text-amber-400 font-bold focus:border-[#00A6B2] focus:outline-none">
-                </div>
-                <div>
-                    <label class="block text-xs font-mono text-[#4A6A70] mb-1">Max Positions</label>
+                    <label class="block text-xs font-mono text-[#4A6A70] mb-1">Max Pos / Strat</label>
                     <input type="number" min="1" max="5" id="cfgMaxPos" value="1" class="w-full bg-[#111A20] border border-[#1A2A30] rounded-lg px-3 py-2 text-xs font-mono text-[#D6E5E3] focus:border-[#00A6B2] focus:outline-none">
                 </div>
-            </div>
-
-            <!-- Poll Interval -->
-            <div>
-                <label class="block text-xs font-mono text-[#4A6A70] mb-1">Tick Poll Rate (Seconds)</label>
-                <input type="number" min="1" max="60" id="cfgPollRate" value="3" class="w-full bg-[#111A20] border border-[#1A2A30] rounded-lg px-3 py-2 text-xs font-mono text-[#D6E5E3] focus:border-[#00A6B2] focus:outline-none">
+                <div>
+                    <label class="block text-xs font-mono text-[#4A6A70] mb-1">Poll Rate (s)</label>
+                    <input type="number" min="1" max="60" id="cfgPollRate" value="3" class="w-full bg-[#111A20] border border-[#1A2A30] rounded-lg px-3 py-2 text-xs font-mono text-[#D6E5E3] focus:border-[#00A6B2] focus:outline-none">
+                </div>
             </div>
 
             <!-- Dynamic Exit Controls -->
@@ -228,11 +343,11 @@
                 <div class="grid grid-cols-2 gap-3">
                     <div>
                         <label class="block text-xs font-mono text-[#4A6A70] mb-1">Z-Score Exit Target</label>
-                        <input type="number" step="0.05" id="cfgZscoreExit" value="0.20" class="w-full bg-[#111A20] border border-[#1A2A30] rounded-lg px-3 py-2 text-xs font-mono text-[#D6E5E3] focus:border-[#00A6B2] focus:outline-none">
+                        <input type="number" step="0.05" id="cfgZscoreExit" value="0.15" class="w-full bg-[#111A20] border border-[#1A2A30] rounded-lg px-3 py-2 text-xs font-mono text-[#D6E5E3] focus:border-[#00A6B2] focus:outline-none">
                     </div>
                     <div>
                         <label class="block text-xs font-mono text-[#4A6A70] mb-1">Max Hold Limit (Mins)</label>
-                        <input type="number" min="5" max="1440" id="cfgMaxHoldMins" value="60" class="w-full bg-[#111A20] border border-[#1A2A30] rounded-lg px-3 py-2 text-xs font-mono text-[#D6E5E3] focus:border-[#00A6B2] focus:outline-none">
+                        <input type="number" min="15" max="1440" id="cfgMaxHoldMins" value="180" class="w-full bg-[#111A20] border border-[#1A2A30] rounded-lg px-3 py-2 text-xs font-mono text-[#D6E5E3] focus:border-[#00A6B2] focus:outline-none">
                     </div>
                 </div>
             </div>
@@ -245,7 +360,10 @@
             <div class="pt-4 border-t border-[#1A2A30]">
                 <h4 class="text-xs font-mono font-bold text-[#D6E5E3] mb-2 flex items-center justify-between">
                     <span>Manual Quick Order</span>
-                    <span class="text-[10px] text-[#4A6A70]">Direct MT5 Market</span>
+                    <div class="flex items-center gap-1.5">
+                        <span class="text-[10px] text-[#4A6A70]">Lot:</span>
+                        <input type="number" step="0.01" min="0.01" id="cfgLotSize" value="0.01" class="w-16 bg-[#111A20] border border-[#1A2A30] rounded px-1.5 py-0.5 text-[10px] font-mono text-amber-400 font-bold focus:border-[#00A6B2] focus:outline-none">
+                    </div>
                 </h4>
                 <div class="grid grid-cols-2 gap-3">
                     <button onclick="executeManualTrade('OPEN_LONG')" class="py-2.5 bg-emerald-500/10 border border-emerald-500/40 text-emerald-400 hover:bg-emerald-500/20 text-xs font-mono font-bold rounded-lg transition-all flex items-center justify-center gap-1.5">
@@ -262,13 +380,21 @@
         <div class="lg:col-span-2 space-y-6">
             <!-- Open Positions Table -->
             <div class="bg-[#0A161C] border border-[#1A2A30] rounded-xl p-5 shadow-lg">
-                <div class="flex items-center justify-between border-b border-[#1A2A30] pb-3 mb-3">
+                <div class="flex items-center justify-between flex-wrap gap-2 border-b border-[#1A2A30] pb-3 mb-3">
                     <h3 class="text-sm font-bold font-mono text-[#D6E5E3] uppercase tracking-wider flex items-center gap-2">
                         <i class="fas fa-layer-group text-[#00A6B2]"></i> Live Open Positions (<span id="posCount">0</span>)
                     </h3>
-                    <button onclick="refreshPositions()" class="text-xs font-mono text-[#4A6A70] hover:text-[#00A6B2] flex items-center gap-1">
-                        <i class="fas fa-sync-alt"></i> Refresh
-                    </button>
+                    <div class="flex items-center gap-2 flex-wrap">
+                        <button onclick="closeProfitablePositions()" class="px-2.5 py-1 rounded text-[11px] font-mono font-bold bg-emerald-500/10 border border-emerald-500/40 text-emerald-400 hover:bg-emerald-500/20 flex items-center gap-1 transition-all" title="Close every open position currently in profit (> $0)">
+                            <i class="fas fa-check-circle"></i> Close Profitable
+                        </button>
+                        <button onclick="closeLosingPositions()" class="px-2.5 py-1 rounded text-[11px] font-mono font-bold bg-amber-500/10 border border-amber-500/40 text-amber-400 hover:bg-amber-500/20 flex items-center gap-1 transition-all" title="Close every open position currently in loss (< $0)">
+                            <i class="fas fa-cut"></i> Close Losing
+                        </button>
+                        <button onclick="refreshPositions()" class="text-xs font-mono text-[#4A6A70] hover:text-[#00A6B2] flex items-center gap-1 ml-1">
+                            <i class="fas fa-sync-alt"></i> Refresh
+                        </button>
+                    </div>
                 </div>
 
                 <div class="overflow-x-auto">
@@ -277,6 +403,7 @@
                             <tr class="text-[#4A6A70] border-b border-[#1A2A30]">
                                 <th class="pb-2">Ticket</th>
                                 <th class="pb-2">Symbol</th>
+                                <th class="pb-2">Strategy / Expert ID</th>
                                 <th class="pb-2">Type</th>
                                 <th class="pb-2">Lots</th>
                                 <th class="pb-2">Open Price</th>
@@ -288,7 +415,7 @@
                         </thead>
                         <tbody id="positionsTableBody" class="divide-y divide-[#16252C] text-[#D6E5E3]">
                             <tr>
-                                <td colspan="9" class="py-6 text-center text-[#4A6A70]">No active positions found on MT5.</td>
+                                <td colspan="10" class="py-6 text-center text-[#4A6A70]">No active positions found on MT5.</td>
                             </tr>
                         </tbody>
                     </table>
@@ -334,12 +461,17 @@
             <div class="flex items-center gap-3 flex-wrap">
                 <select id="riskStrategyFilter" onchange="fetchRiskAnalytics()" class="bg-[#060D11] border border-[#1A2A30] rounded px-3 py-1.5 text-xs font-mono text-[#D6E5E3] focus:border-[#00A6B2] outline-none">
                     <option value="ALL" selected>All Strategies (Combined)</option>
-                    <option value="gold_math_scalper">Gold Math Scalper</option>
-                    <option value="gold_news_sentiment">Gold News Sentiment</option>
-                    <option value="order_flow_scalper">Order-Flow Momentum Sweep</option>
-                    <option value="war_rig">War Rig Engine</option>
-                    <option value="stat_arb">Stat-Arb APU</option>
-                    <option value="manual">Manual UI Trade</option>
+                    <option value="war_rig">[WR] War Rig Convergence (Expert ID: 202409)</option>
+                    <option value="news_sentiment_momentum">[NS] News Sentiment Momentum (Expert ID: 202610)</option>
+                    <option value="ou_mean_reversion">[OU] OU Mean Reversion (Expert ID: 202613)</option>
+                    <option value="rsi_trend_news">[RT] RSI Trend &amp; News Reversion (Expert ID: 202615)</option>
+                    <option value="volume_exhaustion_reversal">[VE] Volume Exhaustion Reversal (Expert ID: 202614)</option>
+                    <option value="climax_m5_snapback">[CS] MTF H1-Climax M5 Snapback (Expert ID: 202619)</option>
+                    <option value="legacy_gold_math">[GM] Legacy OU Scalper (202609)</option>
+                    <option value="legacy_bb_scalper">[GB] Legacy BB Scalper (202612)</option>
+                    <option value="legacy_ema_cross">[ET] Legacy EMA Cross (202616)</option>
+                    <option value="legacy_order_flow">[OF] Legacy Order Flow (202611)</option>
+                    <option value="manual">[MN] Manual UI Trade</option>
                 </select>
                 <select id="riskTimeRange" onchange="fetchRiskAnalytics()" class="bg-[#060D11] border border-[#1A2A30] rounded px-3 py-1.5 text-xs font-mono text-[#D6E5E3] focus:border-[#00A6B2] outline-none">
                     <option value="30">Last 30 Days</option>
@@ -451,7 +583,7 @@
                         <i class="fas fa-layer-group text-[#00A6B2]"></i> Strategy P&amp;L &amp; Risk Attribution
                     </h4>
                     <p class="text-[11px] font-mono text-[#4A6A70] mt-0.5">
-                        Categorized by strategy magic number &amp; trade tag. Click a row to isolate its risk diagnostics above.
+                        Categorized by MT5 Expert ID. Click a row to isolate its risk diagnostics and Monte Carlo fan.
                     </p>
                 </div>
                 <span class="text-[10px] font-mono text-[#4A6A70]">Sorted by Net P&amp;L</span>
@@ -462,6 +594,7 @@
                     <thead>
                         <tr class="text-[#4A6A70] border-b border-[#1A2A30]">
                             <th class="pb-2">Strategy</th>
+                            <th class="pb-2">Expert ID</th>
                             <th class="pb-2">Trades (W/L)</th>
                             <th class="pb-2">Win Rate</th>
                             <th class="pb-2">Net P&amp;L</th>
@@ -473,31 +606,198 @@
                     </thead>
                     <tbody id="strategyBreakdownBody" class="divide-y divide-[#16252C] text-[#D6E5E3]">
                         <tr>
-                            <td colspan="8" class="py-4 text-center text-[#4A6A70]">Loading strategy breakdown...</td>
+                            <td colspan="9" class="py-4 text-center text-[#4A6A70]">Loading strategy breakdown...</td>
                         </tr>
                     </tbody>
                 </table>
             </div>
         </div>
 
+        <!-- Monte Carlo Multi-Regime Equity Fan Simulation -->
+        <div class="bg-[#060D11] border border-[#1A2A30] rounded-lg p-5 mb-6">
+            <div class="flex flex-col md:flex-row md:items-center justify-between gap-3 border-b border-[#1A2A30] pb-3 mb-4">
+                <div>
+                    <h4 class="text-xs font-mono font-bold text-[#D6E5E3] uppercase tracking-wider flex items-center gap-2">
+                        <i class="fas fa-dice text-cyan-400"></i> Monte Carlo Equity Fan (1,000 Bootstrap Paths)
+                    </h4>
+                    <p class="text-[11px] font-mono text-[#4A6A70] mt-0.5">
+                        Resamples closed trades from the selected strategy filter across Normal (1.0x), Slightly High (1.5x), and Very High (2.5x) volatility.
+                    </p>
+                </div>
+                <div class="flex items-center gap-2">
+                    <select id="mcRegimeSelect" onchange="renderMonteCarloFromCache()" class="bg-[#111A20] border border-[#1A2A30] rounded px-2.5 py-1 text-[11px] font-mono text-[#D6E5E3] focus:outline-none focus:border-[#00A6B2]">
+                        <option value="COMPARE" selected>Compare All 3 Regimes</option>
+                        <option value="normal">Normal (1.0x Vol) Cone</option>
+                        <option value="elevated">Slightly High (1.5x Vol) Cone</option>
+                        <option value="extreme">Very High (2.5x Vol) Cone</option>
+                    </select>
+                </div>
+            </div>
+
+            <div id="mcChartLegend" class="flex flex-wrap items-center gap-4 text-[10px] font-mono mb-2"></div>
+            <div id="monteCarloChart" class="w-full h-56 bg-[#0A1318] border border-[#16252C] rounded-lg p-2 flex items-center justify-center text-[11px] font-mono text-[#4A6A70]">
+                Waiting for closed trade history (min 5 trades)...
+            </div>
+
+            <div id="mcRegimeSummary" class="grid grid-cols-1 md:grid-cols-3 gap-3 mt-4"></div>
+        </div>
+
+        <!-- Pure-Math Regime Detection & Confidence Interval Analyzer -->
+        <div class="bg-[#060D11] border border-[#1A2A30] rounded-lg p-5 mb-6">
+            <div class="flex flex-col md:flex-row md:items-center justify-between gap-3 border-b border-[#1A2A30] pb-3 mb-4">
+                <div>
+                    <h4 class="text-xs font-mono font-bold text-[#D6E5E3] uppercase tracking-wider flex items-center gap-2">
+                        <i class="fas fa-wave-square text-[#00A6B2]"></i> Pure-Math Regime Detection &amp; Confidence Interval
+                        <span id="regimeSourceBadge" class="px-2 py-0.5 rounded text-[10px] font-mono bg-[#111A20] text-[#A0B4B0] border border-[#1A2A30]">LOADING</span>
+                    </h4>
+                    <p class="text-[11px] font-mono text-[#4A6A70] mt-0.5">
+                        V2 Yang-Zhang Log-Volatility + 1Y Historical Percentile + Kaufman Efficiency Ratio (KER) (No News Dependency).
+                    </p>
+                </div>
+                <div class="flex flex-wrap items-center gap-2">
+                    <select id="regimeAssetSelect" onchange="fetchRegimeAnalysis()" class="bg-[#111A20] border border-[#1A2A30] rounded px-2.5 py-1 text-[11px] font-mono text-[#D6E5E3] focus:outline-none focus:border-[#00A6B2]">
+                        <option value="XAUUSD" selected>XAUUSD / Gold (GC=F)</option>
+                        <option value="GLD">GLD (Gold ETF)</option>
+                        <option value="BTC-USD">BTC-USD</option>
+                        <option value="SPY">SPY (S&amp;P 500)</option>
+                        <option value="QQQ">QQQ (Nasdaq 100)</option>
+                        <option value="NVDA">NVDA</option>
+                    </select>
+                    <select id="regimeTimeframeSelect" onchange="fetchRegimeAnalysis()" class="bg-[#111A20] border border-[#1A2A30] rounded px-2.5 py-1 text-[11px] font-mono text-[#D6E5E3] focus:outline-none focus:border-[#00A6B2]">
+                        <option value="M1">M1 (1 Min)</option>
+                        <option value="M5">M5 (5 Min)</option>
+                        <option value="M15">M15 (15 Min)</option>
+                        <option value="H1" selected>H1 (1 Hour)</option>
+                        <option value="H4">H4 (4 Hour)</option>
+                        <option value="D1">D1 (Daily)</option>
+                    </select>
+                    <select id="regimeDatePreset" onchange="onRegimeDatePresetChange()" class="bg-[#111A20] border border-[#1A2A30] rounded px-2.5 py-1 text-[11px] font-mono text-[#D6E5E3] focus:outline-none focus:border-[#00A6B2]">
+                        <option value="3">Last 3 Days</option>
+                        <option value="7">Last 7 Days</option>
+                        <option value="14" selected>Last 14 Days</option>
+                        <option value="30">Last 30 Days</option>
+                        <option value="90">Last 90 Days</option>
+                        <option value="custom">Custom Dates</option>
+                    </select>
+                    <div id="regimeCustomDateBox" class="hidden flex items-center gap-1.5">
+                        <input id="regimeStartDate" type="date" onchange="fetchRegimeAnalysis()" class="bg-[#111A20] border border-[#1A2A30] rounded px-2 py-1 text-[11px] font-mono text-[#D6E5E3] focus:outline-none focus:border-[#00A6B2]" />
+                        <span class="text-[10px] font-mono text-[#4A6A70]">to</span>
+                        <input id="regimeEndDate" type="date" onchange="fetchRegimeAnalysis()" class="bg-[#111A20] border border-[#1A2A30] rounded px-2 py-1 text-[11px] font-mono text-[#D6E5E3] focus:outline-none focus:border-[#00A6B2]" />
+                    </div>
+                    <button onclick="fetchRegimeAnalysis()" class="px-2.5 py-1 rounded text-[11px] font-mono bg-[#00A6B2]/15 text-[#00A6B2] border border-[#00A6B2]/40 hover:bg-[#00A6B2]/25 transition">
+                        <i class="fas fa-sync-alt mr-1"></i> Analyze
+                    </button>
+                </div>
+            </div>
+
+            <!-- Current Bar Prediction + 95% Confidence Interval Cards -->
+            <div class="grid grid-cols-1 md:grid-cols-4 gap-3 mb-4">
+                <div class="bg-[#0A1318] border border-[#16252C] rounded-lg p-3">
+                    <div class="text-[10px] font-mono text-[#4A6A70] uppercase">V2 Vol Regime &amp; 1Y Percentile</div>
+                    <div id="regCurVol" class="text-lg font-mono font-bold text-[#D6E5E3] mt-1">-</div>
+                    <div id="regCurConf" class="text-[11px] font-mono text-[#00A6B2] mt-0.5">1Y Pct: - | Conf: -</div>
+                </div>
+                <div class="bg-[#0A1318] border border-[#16252C] rounded-lg p-3">
+                    <div class="text-[10px] font-mono text-[#4A6A70] uppercase">Market State (KER &amp; Poll)</div>
+                    <div id="regCurPoll" class="text-lg font-mono font-bold text-[#D6E5E3] mt-1">-</div>
+                    <div id="regCurHorizon" class="text-[11px] font-mono text-[#A0B4B0] mt-0.5">KER: - | Horizon: -</div>
+                </div>
+                <div class="bg-[#0A1318] border border-[#16252C] rounded-lg p-3">
+                    <div class="text-[10px] font-mono text-[#4A6A70] uppercase">Next-Bar Persistence (95% CI)</div>
+                    <div id="regPersistProb" class="text-lg font-mono font-bold text-emerald-400 mt-1">-</div>
+                    <div id="regPersistCI" class="text-[11px] font-mono text-[#A0B4B0] mt-0.5">95% CI: [- , -]</div>
+                </div>
+                <div class="bg-[#0A1318] border border-[#16252C] rounded-lg p-3">
+                    <div class="text-[10px] font-mono text-[#4A6A70] uppercase">Yang-Zhang Vol &amp; Flow (95% CI)</div>
+                    <div id="regVolRatio" class="text-sm font-mono font-bold text-amber-400 mt-1">-</div>
+                    <div id="regFlowCI" class="text-[11px] font-mono text-[#A0B4B0] mt-0.5">Flow 95% CI: [- , -]</div>
+                </div>
+            </div>
+
+            <div id="regRoutingBanner" class="mb-4 px-3 py-2 rounded bg-[#0A1318] border border-[#16252C] text-[11px] font-mono text-[#D6E5E3] flex flex-wrap items-center justify-between gap-2">
+                <span id="regRoutingHint">Routing: -</span>
+                <span id="regV2Roadmap" class="text-[10px] text-[#00A6B2]">V2 Engine: Yang-Zhang Log-Vol + 1Y Percentile + Kaufman Efficiency Ratio</span>
+            </div>
+
+            <!-- Past Regime Distribution + Timeline Chart -->
+            <div class="grid grid-cols-1 lg:grid-cols-3 gap-4">
+                <div class="bg-[#0A1318] border border-[#16252C] rounded-lg p-3">
+                    <div class="text-[10px] font-mono uppercase tracking-wider text-[#A0B4B0] mb-2">Past Volatility Regime History</div>
+                    <div id="regPastVolBars" class="space-y-2 text-[11px] font-mono text-[#D6E5E3]">Loading...</div>
+                    <div class="text-[10px] font-mono uppercase tracking-wider text-[#A0B4B0] mt-4 mb-2">Past V2 Market State (Vol &times; KER)</div>
+                    <div id="regPastPollBars" class="space-y-1.5 text-[11px] font-mono text-[#D6E5E3]">Loading...</div>
+                </div>
+                <div class="lg:col-span-2 bg-[#0A1318] border border-[#16252C] rounded-lg p-3 relative">
+                    <div class="flex flex-wrap items-center justify-between gap-2 mb-1.5">
+                        <div>
+                            <span class="text-[10px] font-mono uppercase tracking-wider text-[#A0B4B0] block">
+                                1Y Vol Percentile &amp; KER Efficiency Timeline <span id="regimeDateSpanLabel" class="text-[#00A6B2]"></span>
+                            </span>
+                            <span id="regimeFormulaBadge" class="text-[10px] font-mono text-[#4A6A70]">
+                                V2: Yang-Zhang Log-Vol + 1Y Pct (&le;20% Squeeze | &ge;75% Expanding | &ge;90% Extreme) + KER (&ge;0.45 Trend | &lt;0.25 Chop)
+                            </span>
+                        </div>
+                        <div class="flex flex-wrap items-center gap-3 text-[10px] font-mono">
+                            <span class="flex items-center gap-1 text-[#A0B4B0]"><span class="w-2 h-2 rounded-full bg-cyan-400 inline-block"></span> 1Y Vol Pct</span>
+                            <span class="flex items-center gap-1 text-[#A0B4B0]"><span class="w-2 h-2 rounded-full bg-violet-400 inline-block"></span> KER %</span>
+                            <span class="flex items-center gap-1 text-[#A0B4B0]"><span class="w-2 h-2 rounded-full bg-amber-400 inline-block"></span> 75% Exp</span>
+                            <span class="flex items-center gap-1 text-[#A0B4B0]"><span class="w-2 h-2 rounded-full bg-red-400 inline-block"></span> 90% Ext</span>
+                        </div>
+                    </div>
+                    <div id="regimeTimelineChart" class="w-full h-52 flex items-center justify-center text-[11px] font-mono text-[#4A6A70] relative select-none">
+                        Loading regime timeline...
+                    </div>
+                </div>
+            </div>
+        </div>
+
         <!-- What-If Scenario Stress Testing Matrix -->
         <div class="bg-[#060D11] border border-[#1A2A30] rounded-lg p-5">
-            <div class="flex items-center justify-between border-b border-[#1A2A30] pb-3 mb-3">
+            <div class="flex flex-col md:flex-row md:items-center justify-between gap-3 border-b border-[#1A2A30] pb-3 mb-4">
                 <div>
                     <h4 class="text-xs font-mono font-bold text-[#D6E5E3] uppercase tracking-wider flex items-center gap-2">
                         <i class="fas fa-bolt text-amber-400"></i> What-If Volatility Stress Test Matrix (Parametric ATR Shock)
                     </h4>
                     <p class="text-[11px] font-mono text-[#4A6A70] mt-0.5">
-                        Simulating strategy execution under quiet, normal, elevated, and crisis-level volatility spikes on current symbol.
+                        Simulating strategy execution under baseline, elevated, severe, and crisis-level volatility spikes on current symbol.
                     </p>
                 </div>
-                <span class="text-[10px] font-mono text-[#4A6A70]">Tested against recent 300 bars</span>
+                <div class="flex items-center gap-2">
+                    <select id="scenarioStrategySelect" onchange="fetchScenarioStress()" class="bg-[#111A20] border border-[#1A2A30] rounded px-2.5 py-1 text-[11px] font-mono text-[#D6E5E3] focus:outline-none focus:border-[#00A6B2]">
+                        <option value="ALL" selected>All Strategies (Compare)</option>
+                        <option value="gold_math_scalper">[GM] Gold Math (OU)</option>
+                        <option value="gold_news_sentiment">[GS] News Sentiment</option>
+                        <option value="order_flow_scalper">[OF] Order Flow</option>
+                        <option value="mean_reversion">[OU] Pure OU MeanRev</option>
+                        <option value="volume_exhaustion_reversal">[VE] Vol Exhaustion</option>
+                        <option value="climax_m5_snapback">[CS] M5 Snapback</option>
+                        <option value="rsi_mean_reversion">[RM] RSI MeanRev</option>
+                        <option value="ema_trend_cross">[ET] EMA 9/21/50 Trend</option>
+                        <option value="bollinger_squeeze">[BS] BB Squeeze</option>
+                        <option value="gold_bb_scalper">[GB] Gold BB</option>
+                    </select>
+                    <span class="text-[10px] font-mono text-[#4A6A70]">300 bars</span>
+                </div>
+            </div>
+
+            <!-- Stress Test Comparison Graph -->
+            <div class="mb-4 bg-[#0A1318] border border-[#16252C] rounded-lg p-3">
+                <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
+                    <span class="text-[10px] font-mono uppercase tracking-wider text-[#A0B4B0]" id="scenarioChartTitle">
+                        Trade Opportunities Across Volatility Shocks
+                    </span>
+                    <div id="scenarioChartLegend" class="flex flex-wrap items-center gap-3 text-[10px] font-mono"></div>
+                </div>
+                <div id="scenarioStressChart" class="w-full h-48 flex items-center justify-center text-[11px] font-mono text-[#4A6A70]">
+                    Loading stress chart...
+                </div>
             </div>
 
             <div class="overflow-x-auto">
                 <table class="w-full text-left font-mono text-xs">
                     <thead>
                         <tr class="text-[#4A6A70] border-b border-[#1A2A30]">
+                            <th class="pb-2">Strategy</th>
                             <th class="pb-2">Scenario</th>
                             <th class="pb-2">Volatility Multiplier</th>
                             <th class="pb-2">Opportunities</th>
@@ -508,7 +808,7 @@
                     </thead>
                     <tbody id="scenarioTableBody" class="divide-y divide-[#16252C] text-[#D6E5E3]">
                         <tr>
-                            <td colspan="6" class="py-4 text-center text-[#4A6A70]">Running stress simulations...</td>
+                            <td colspan="7" class="py-4 text-center text-[#4A6A70]">Running stress simulations...</td>
                         </tr>
                     </tbody>
                 </table>
@@ -594,6 +894,22 @@ async function fetchEngineStatus() {
             document.getElementById('signalMeta').innerText = `Regime: ${sig.regime || 'STATIC'} | ATR: ${sig.atr || '-'} | Price: $${sig.price || '-'}`;
         }
 
+        // Live Sector Rotation Status Badge
+        const rot = data.sector_rotation;
+        const rotBadge = document.getElementById('sectorRotationBadge');
+        const rotSum = document.getElementById('sectorRotationSummary');
+        if (rot && rot.rotation_regime && rotBadge) {
+            rotBadge.innerText = rot.rotation_regime;
+            if (rot.rotation_regime === 'ROTATION_TO_DEFENSIVE') {
+                rotBadge.className = "px-1.5 py-0.2 rounded font-bold bg-amber-500/20 text-amber-300 border border-amber-500/40";
+            } else if (rot.rotation_regime === 'ROTATION_TO_GROWTH') {
+                rotBadge.className = "px-1.5 py-0.2 rounded font-bold bg-emerald-500/20 text-emerald-300 border border-emerald-500/40";
+            } else {
+                rotBadge.className = "px-1.5 py-0.2 rounded font-bold bg-cyan-500/15 text-cyan-300 border border-cyan-500/30";
+            }
+            if (rotSum && rot.summary) rotSum.innerText = rot.summary;
+        }
+
         // Render Positions
         renderPositions(data.positions || []);
 
@@ -621,11 +937,18 @@ async function fetchEngineStatus() {
             if (data.config.strategy_slots) {
                 for (const [sid, sc] of Object.entries(data.config.strategy_slots)) {
                     const enEl = document.getElementById(`slot_${sid}_enabled`);
+                    const mktEl = document.getElementById(`slot_${sid}_market`);
                     const tfEl = document.getElementById(`slot_${sid}_tf`);
                     const lotEl = document.getElementById(`slot_${sid}_lot`);
                     if (enEl && sc.enabled !== undefined) enEl.checked = !!sc.enabled;
+                    if (mktEl && sc.market_mode) mktEl.value = sc.market_mode;
                     if (tfEl && sc.timeframe) tfEl.value = sc.timeframe;
                     if (lotEl && sc.lot_size !== undefined) lotEl.value = sc.lot_size;
+
+                    if (sid === 'ou_mean_reversion') {
+                        if (sc.long_zscore_entry !== undefined) document.getElementById('slot_ou_mean_reversion_zlong').value = sc.long_zscore_entry;
+                        if (sc.short_zscore_entry !== undefined) document.getElementById('slot_ou_mean_reversion_zshort').value = sc.short_zscore_entry;
+                    }
                 }
             }
         }
@@ -638,12 +961,61 @@ async function fetchEngineStatus() {
     }
 }
 
+function getPositionStrategyBadge(p) {
+    const magic = Number(p.magic || 0);
+    const comment = String(p.comment || '').trim();
+    const sid = p.strategy_id || '';
+    let label = p.strategy_label || 'Other';
+    let prefix = p.serial_prefix || '';
+    let badgeCls = 'bg-zinc-800 text-zinc-300 border-zinc-700';
+
+    if (sid === 'war_rig' || magic === 202409 || comment.startsWith('WR_')) {
+        label = 'War Rig [WR]';
+        prefix = 'WR';
+        badgeCls = 'bg-cyan-500/15 text-cyan-300 border-cyan-500/30';
+    } else if (sid === 'news_sentiment_momentum' || magic === 202610 || magic === 202618 || comment.startsWith('NS_') || comment.startsWith('GS_') || comment.startsWith('SS_')) {
+        label = 'News Sentiment [NS]';
+        prefix = 'NS';
+        badgeCls = 'bg-purple-500/15 text-purple-400 border-purple-500/30';
+    } else if (sid === 'ou_mean_reversion' || magic === 202613 || comment.startsWith('OU_')) {
+        label = 'OU MeanRev [OU]';
+        prefix = 'OU';
+        badgeCls = 'bg-sky-500/15 text-sky-400 border-sky-500/30';
+    } else if (sid === 'rsi_trend_news' || magic === 202615 || comment.startsWith('RT_') || comment.startsWith('RM_')) {
+        label = 'RSI Trend+News [RT]';
+        prefix = 'RT';
+        badgeCls = 'bg-indigo-500/15 text-indigo-400 border-indigo-500/30';
+    } else if (sid === 'volume_exhaustion_reversal' || magic === 202614 || comment.startsWith('VE_')) {
+        label = 'Vol Exhaustion [VE]';
+        prefix = 'VE';
+        badgeCls = 'bg-rose-500/15 text-rose-400 border-rose-500/30';
+    } else if (sid === 'climax_m5_snapback' || magic === 202619 || comment.startsWith('CS_')) {
+        label = 'M5 Snapback [CS]';
+        prefix = 'CS';
+        badgeCls = 'bg-amber-500/15 text-amber-300 border-amber-500/30';
+    } else if (magic === 202609 || comment.startsWith('GM_')) {
+        label = 'Legacy OU [GM]';
+        prefix = 'GM';
+        badgeCls = 'bg-[#00A6B2]/15 text-[#00A6B2] border-[#00A6B2]/30';
+    } else if (sid === 'manual' || comment.toLowerCase().includes('manual') || comment.startsWith('MN_')) {
+        label = 'Manual UI';
+        prefix = 'MN';
+        badgeCls = 'bg-zinc-700/40 text-zinc-300 border-zinc-600';
+    } else if (sid === 'stat_arb' || magic === 202608 || comment.startsWith('SA_')) {
+        label = 'Stat-Arb APU';
+        prefix = 'SA';
+        badgeCls = 'bg-blue-500/15 text-blue-400 border-blue-500/30';
+    }
+    const serialText = comment || `${prefix}_${magic}`;
+    return { label, prefix, magic, serialText, badgeCls };
+}
+
 function renderPositions(positions) {
     const tbody = document.getElementById('positionsTableBody');
     document.getElementById('posCount').innerText = positions.length;
 
     if (positions.length === 0) {
-        tbody.innerHTML = `<tr><td colspan="9" class="py-6 text-center text-[#4A6A70]">No active positions found on MT5.</td></tr>`;
+        tbody.innerHTML = `<tr><td colspan="10" class="py-6 text-center text-[#4A6A70]">No active positions found on MT5.</td></tr>`;
         return;
     }
 
@@ -653,10 +1025,16 @@ function renderPositions(positions) {
         const pClass = profit >= 0 ? 'text-emerald-400' : 'text-red-400';
         const openPrice = Number(p.open_price ?? p.price_open ?? 0);
         const currentPrice = Number(p.current_price ?? p.price_current ?? 0);
+        const sInfo = getPositionStrategyBadge(p);
         return `
             <tr class="hover:bg-[#111A20] transition-colors">
                 <td class="py-2.5 text-[#4A6A70]">#${p.ticket}</td>
                 <td class="py-2.5 font-bold text-[#D6E5E3]">${p.symbol}</td>
+                <td class="py-2.5">
+                    <span class="inline-flex items-center gap-1 w-fit px-1.5 py-0.5 rounded text-[10px] font-bold border ${sInfo.badgeCls}">
+                        ${sInfo.label} <span class="opacity-85">· ${sInfo.magic}</span>
+                    </span>
+                </td>
                 <td class="py-2.5">
                     <span class="px-2 py-0.5 rounded text-[10px] font-bold ${isLong ? 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/30' : 'bg-red-500/10 text-red-400 border border-red-500/30'}">
                         ${isLong ? 'BUY' : 'SELL'}
@@ -708,28 +1086,98 @@ async function toggleEngine() {
     }
 }
 
+const HIGH_VOL_UNIVERSE = [
+    'XAUUSD', 'XAGUSD', 'XPTUSD',
+    'IBIT', 'MSTR', 'COIN', 'USO', 'UNG', 'TQQQ', 'SOXL',
+    'BTCUSD', 'ETHUSD', 'SOLUSD', 'USTEC', 'US500'
+];
+
+const US_STOCK_UNIVERSE = [
+    'SPY', 'QQQ', 'NVDA', 'AAPL', 'MSFT', 'AMZN', 'META', 'TSLA', 'GOOGL', 'AMD', 'AVGO', 'JPM', 'LLY', 'XOM',
+    'PG', 'COST', 'WMT', 'KO', 'UNH', 'JNJ', 'NEE', 'XLP', 'XLV', 'XLU'
+];
+
+const ACTIVE_SLOT_IDS = [
+    'war_rig',
+    'news_sentiment_momentum',
+    'ou_mean_reversion',
+    'rsi_trend_news',
+    'volume_exhaustion_reversal',
+    'climax_m5_snapback',
+];
+
+function applyMarketPreset(preset) {
+    for (const sid of ACTIVE_SLOT_IDS) {
+        const mktEl = document.getElementById(`slot_${sid}_market`);
+        if (!mktEl) continue;
+        if (sid === 'war_rig') {
+            mktEl.value = 'US_STOCKS';
+        } else if (preset === 'SPLIT') {
+            mktEl.value = (sid === 'news_sentiment_momentum') ? 'US_STOCKS' : 'HIGH_VOL';
+        } else {
+            mktEl.value = preset;
+        }
+    }
+}
+
 async function saveEngineConfig() {
-    const slotIds = ['gold_math_scalper', 'gold_news_sentiment', 'order_flow_scalper'];
     const strategy_slots = {};
-    for (const sid of slotIds) {
+    let primarySlotId = null;
+    for (const sid of ACTIVE_SLOT_IDS) {
         const enEl = document.getElementById(`slot_${sid}_enabled`);
+        const mktEl = document.getElementById(`slot_${sid}_market`);
         const tfEl = document.getElementById(`slot_${sid}_tf`);
         const lotEl = document.getElementById(`slot_${sid}_lot`);
         if (enEl) {
+            if (enEl.checked && !primarySlotId) {
+                primarySlotId = sid;
+            }
+            const CS_SNAPBACK_UNIVERSE = ['XAUUSD', 'XAGUSD', 'XPTUSD', 'UNG', 'IBIT', 'BTCUSD', 'ETHUSD', 'SOLUSD'];
+            const mktMode = sid === 'war_rig' ? 'US_STOCKS' : (mktEl ? mktEl.value : 'HIGH_VOL');
+            const slotSymbols = mktMode === 'HIGH_VOL'
+                ? (sid === 'climax_m5_snapback' ? [...CS_SNAPBACK_UNIVERSE] : [...HIGH_VOL_UNIVERSE])
+                : (mktMode === 'GOLD'
+                    ? ['XAUUSD']
+                    : (mktMode === 'US_STOCKS' ? [...US_STOCK_UNIVERSE] : ['XAUUSD', ...US_STOCK_UNIVERSE]));
+            const maxStratPos = mktMode === 'GOLD' ? 1 : (sid === 'war_rig' ? 5 : 4);
+
+            const STOCK_TIMEFRAME_DEFAULTS = {
+                news_sentiment_momentum: 'D1',
+                ou_mean_reversion: 'H1',
+                rsi_trend_news: 'H1',
+            };
             strategy_slots[sid] = {
                 enabled: enEl.checked,
-                timeframe: tfEl ? tfEl.value : 'M1',
+                market_mode: mktMode,
+                symbols: slotSymbols,
+                use_top_movers: mktMode === 'US_STOCKS' || mktMode === 'BOTH',
+                top_movers_limit: 10,
+                timeframe: tfEl ? tfEl.value : 'H1',
                 lot_size: lotEl ? parseFloat(lotEl.value) : 0.01,
                 max_open_positions: parseInt(document.getElementById('cfgMaxPos').value) || 1,
+                max_strategy_positions: maxStratPos,
             };
+            if ((mktMode === 'BOTH' || mktMode === 'HIGH_VOL') && STOCK_TIMEFRAME_DEFAULTS[sid]) {
+                strategy_slots[sid].stock_timeframe = STOCK_TIMEFRAME_DEFAULTS[sid];
+            }
+            if (sid === 'ou_mean_reversion') {
+                strategy_slots[sid].long_zscore_entry = parseFloat(document.getElementById('slot_ou_mean_reversion_zlong').value) || 1.65;
+                strategy_slots[sid].short_zscore_entry = parseFloat(document.getElementById('slot_ou_mean_reversion_zshort').value) || 1.65;
+            }
         }
     }
 
+    if (!primarySlotId) {
+        alert("Please check at least one strategy to run.");
+        return;
+    }
+
+    const primarySlot = strategy_slots[primarySlotId];
     const payload = {
-        strategy_id: document.getElementById('cfgStrategy').value,
+        strategy_id: primarySlotId,
         symbol: document.getElementById('cfgSymbol').value.trim(),
-        timeframe: document.getElementById('cfgTimeframe').value,
-        lot_size: parseFloat(document.getElementById('cfgLotSize').value),
+        timeframe: primarySlot.timeframe,
+        lot_size: parseFloat(document.getElementById('cfgLotSize').value) || primarySlot.lot_size,
         max_open_positions: parseInt(document.getElementById('cfgMaxPos').value),
         poll_interval: parseFloat(document.getElementById('cfgPollRate').value),
         enable_mean_exit: document.getElementById('cfgEnableMeanExit').checked,
@@ -739,7 +1187,7 @@ async function saveEngineConfig() {
         live_trading_enabled: document.getElementById('liveTradingToggle').checked,
         strategy_slots: strategy_slots,
         max_total_lots_per_symbol: parseFloat(document.getElementById('cfgMaxTotalLots').value) || 0.05,
-        max_total_open_positions: parseInt(document.getElementById('cfgMaxTotalPos').value) || 3,
+        max_total_open_positions: parseInt(document.getElementById('cfgMaxTotalPos').value) || 4,
         max_daily_floating_loss_usd: parseFloat(document.getElementById('cfgMaxFloatingLoss').value) || 0.0
     };
     try {
@@ -809,8 +1257,11 @@ async function executeManualTrade(action) {
 async function closeSinglePosition(symbol) {
     if (!confirm(`Close all open positions on ${symbol}?`)) return;
     try {
-        const res = await fetch(`/api/mt5/close/${symbol}`, { method: 'POST' });
+        const res = await fetch(`/api/mt5/close/${encodeURIComponent(symbol)}`, { method: 'POST' });
         const data = await res.json();
+        if (!res.ok) {
+            alert(`Close failed: ${data.detail || data.message || 'Unknown error'}`);
+        }
         fetchEngineStatus();
     } catch (e) {
         alert("Close error: " + e);
@@ -818,13 +1269,192 @@ async function closeSinglePosition(symbol) {
 }
 
 async function emergencyCloseAll() {
-    const sym = document.getElementById('cfgSymbol').value.trim();
-    if (!confirm(`🚨 EMERGENCY PANIC: Close ALL open positions on ${sym} immediately?`)) return;
-    closeSinglePosition(sym);
+    if (!confirm(`🚨 EMERGENCY PANIC: Close EVERY open MT5 position across ALL symbols immediately?`)) return;
+    try {
+        const res = await fetch('/api/mt5/close-all', { method: 'POST' });
+        const data = await res.json();
+        if (!res.ok) {
+            alert(`Close-All failed: ${data.detail || data.message || 'Unknown error'}`);
+        } else {
+            alert(data.message || `Closed ${data.closed_count ?? 0} position(s).`);
+        }
+        fetchEngineStatus();
+    } catch (e) {
+        alert("Close-All error: " + e);
+    }
+}
+
+async function closeProfitablePositions() {
+    if (!confirm(`Close ALL currently PROFITABLE open positions across all symbols?`)) return;
+    try {
+        const res = await fetch('/api/mt5/close-profitable', { method: 'POST' });
+        const data = await res.json();
+        if (!res.ok) {
+            alert(`Close Profitable failed: ${data.detail || data.message || 'Unknown error'}`);
+        } else {
+            alert(data.message || `Closed ${data.closed_count ?? 0} profitable position(s).`);
+        }
+        fetchEngineStatus();
+    } catch (e) {
+        alert("Close Profitable error: " + e);
+    }
+}
+
+async function closeLosingPositions() {
+    if (!confirm(`Close ALL currently LOSING open positions across all symbols?`)) return;
+    try {
+        const res = await fetch('/api/mt5/close-losing', { method: 'POST' });
+        const data = await res.json();
+        if (!res.ok) {
+            alert(`Close Losing failed: ${data.detail || data.message || 'Unknown error'}`);
+        } else {
+            alert(data.message || `Closed ${data.closed_count ?? 0} losing position(s).`);
+        }
+        fetchEngineStatus();
+    } catch (e) {
+        alert("Close Losing error: " + e);
+    }
 }
 
 function refreshPositions() {
     fetchEngineStatus();
+}
+
+let _lastMonteCarloData = null;
+
+function renderMonteCarloFromCache() {
+    if (_lastMonteCarloData) {
+        renderMonteCarloChart(_lastMonteCarloData);
+    }
+}
+
+function renderMonteCarloChart(mc) {
+    _lastMonteCarloData = mc;
+    const container = document.getElementById('monteCarloChart');
+    const legendEl = document.getElementById('mcChartLegend');
+    const summaryEl = document.getElementById('mcRegimeSummary');
+    if (!container || !legendEl || !summaryEl) return;
+
+    if (!mc || mc.status !== 'success' || !mc.regimes || Object.keys(mc.regimes).length === 0) {
+        legendEl.innerHTML = '';
+        summaryEl.innerHTML = '';
+        container.innerHTML = `<span class="text-[#4A6A70]">${mc?.message || 'At least 5 closed trades required for Monte Carlo simulation.'}</span>`;
+        return;
+    }
+
+    const mode = document.getElementById('mcRegimeSelect')?.value || 'COMPARE';
+    const regimeColors = {
+        normal: { line: '#10B981', fillOuter: 'rgba(16,185,129,0.12)', fillInner: 'rgba(16,185,129,0.22)', label: 'Normal (1.0x)' },
+        elevated: { line: '#F59E0B', fillOuter: 'rgba(245,158,11,0.12)', fillInner: 'rgba(245,158,11,0.22)', label: 'Slightly High (1.5x)' },
+        extreme: { line: '#F43F5E', fillOuter: 'rgba(244,63,94,0.12)', fillInner: 'rgba(244,63,94,0.22)', label: 'Very High (2.5x)' },
+    };
+
+    // Summary cards for all 3 regimes
+    summaryEl.innerHTML = ['normal', 'elevated', 'extreme'].map(k => {
+        const r = mc.regimes[k];
+        if (!r) return '';
+        const col = regimeColors[k].line;
+        const badgeCls = r.verdict === 'HOLDS_OUT'
+            ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/30'
+            : r.verdict === 'STRESSED'
+            ? 'bg-amber-500/10 text-amber-400 border-amber-500/30'
+            : 'bg-red-500/10 text-red-400 border-red-500/30';
+        return `
+            <div class="bg-[#0A1318] border border-[#16252C] rounded-lg p-3 font-mono text-[11px]">
+                <div class="flex items-center justify-between mb-1.5">
+                    <span class="font-bold" style="color:${col}">${r.label}</span>
+                    <span class="px-1.5 py-0.5 rounded text-[9px] font-bold border ${badgeCls}">${r.verdict}</span>
+                </div>
+                <div class="grid grid-cols-3 gap-2 text-[10px]">
+                    <div><div class="text-[#4A6A70]">Survival</div><div class="text-[#D6E5E3] font-bold">${r.survival_rate_pct}%</div></div>
+                    <div><div class="text-[#4A6A70]">Median PnL</div><div class="${r.median_projected_pnl >= 0 ? 'text-emerald-400' : 'text-red-400'} font-bold">${r.median_projected_pnl >= 0 ? '+' : ''}$${Number(r.median_projected_pnl).toFixed(2)}</div></div>
+                    <div><div class="text-[#4A6A70]">95% VaR DD</div><div class="text-red-400 font-bold">-$${Number(r.var_95_max_drawdown).toFixed(2)}</div></div>
+                </div>
+            </div>
+        `;
+    }).join('');
+
+    const W = 760, H = 200;
+    const padL = 54, padR = 18, padT = 16, padB = 26;
+    const plotW = W - padL - padR;
+    const plotH = H - padT - padB;
+
+    let allY = [0];
+    let steps = mc.regimes.normal?.steps || [];
+    if (mode === 'COMPARE') {
+        ['normal', 'elevated', 'extreme'].forEach(k => {
+            const r = mc.regimes[k];
+            if (r) allY.push(...r.p50, ...r.p05);
+        });
+    } else {
+        const r = mc.regimes[mode] || mc.regimes.normal;
+        steps = r.steps || [];
+        allY.push(...r.p05, ...r.p95);
+    }
+
+    const minY = Math.min(...allY);
+    const maxY = Math.max(...allY);
+    const spanY = Math.max(1e-6, maxY - minY);
+    const maxStep = Math.max(1, steps[steps.length - 1] || 30);
+
+    const mapX = s => padL + (s / maxStep) * plotW;
+    const mapY = v => padT + plotH - ((v - minY) / spanY) * plotH;
+    const toPath = arr => steps.map((s, i) => `${i === 0 ? 'M' : 'L'}${mapX(s).toFixed(1)},${mapY(arr[i]).toFixed(1)}`).join(' ');
+
+    let svg = [];
+    // Gridlines
+    for (let g = 0; g <= 4; g++) {
+        const val = minY + (spanY * g) / 4;
+        const y = mapY(val);
+        svg.push(`<line x1="${padL}" y1="${y.toFixed(1)}" x2="${W - padR}" y2="${y.toFixed(1)}" stroke="#16252C" stroke-dasharray="3,3" />`);
+        svg.push(`<text x="${padL - 6}" y="${(y + 3).toFixed(1)}" text-anchor="end" fill="#4A6A70" font-size="9" font-family="monospace">${val >= 0 ? '' : '-'}$${Math.abs(val).toFixed(0)}</text>`);
+    }
+    // Zero breakeven line
+    const yZero = mapY(0);
+    svg.push(`<line x1="${padL}" y1="${yZero.toFixed(1)}" x2="${W - padR}" y2="${yZero.toFixed(1)}" stroke="#334155" stroke-width="1" />`);
+
+    if (mode === 'COMPARE') {
+        legendEl.innerHTML = ['normal', 'elevated', 'extreme'].map(k => `
+            <span class="flex items-center gap-1.5 text-[#D6E5E3]">
+                <span class="w-3 h-0.5 inline-block" style="background:${regimeColors[k].line}"></span>
+                ${regimeColors[k].label} (Solid=Median, Dashed=P5 Worst)
+            </span>
+        `).join('');
+
+        ['normal', 'elevated', 'extreme'].forEach(k => {
+            const r = mc.regimes[k];
+            if (!r) return;
+            const c = regimeColors[k].line;
+            svg.push(`<path d="${toPath(r.p05)}" fill="none" stroke="${c}" stroke-width="1.3" stroke-dasharray="4,3" opacity="0.7" />`);
+            svg.push(`<path d="${toPath(r.p50)}" fill="none" stroke="${c}" stroke-width="2.2" />`);
+        });
+    } else {
+        const r = mc.regimes[mode] || mc.regimes.normal;
+        const rc = regimeColors[mode] || regimeColors.normal;
+        legendEl.innerHTML = `
+            <span class="flex items-center gap-1.5 text-[#D6E5E3]"><span class="w-3 h-2 inline-block rounded-sm" style="background:${rc.fillOuter};border:1px solid ${rc.line}"></span> P5–P95 Cone</span>
+            <span class="flex items-center gap-1.5 text-[#D6E5E3]"><span class="w-3 h-2 inline-block rounded-sm" style="background:${rc.fillInner}"></span> P25–P75 Core</span>
+            <span class="flex items-center gap-1.5 text-[#D6E5E3]"><span class="w-3 h-0.5 inline-block" style="background:${rc.line}"></span> Median (P50)</span>
+        `;
+
+        const polyOuter = steps.map((s, i) => `${mapX(s).toFixed(1)},${mapY(r.p95[i]).toFixed(1)}`)
+            .concat(steps.slice().reverse().map((s, i) => `${mapX(s).toFixed(1)},${mapY(r.p05[steps.length - 1 - i]).toFixed(1)}`)).join(' ');
+        const polyInner = steps.map((s, i) => `${mapX(s).toFixed(1)},${mapY(r.p75[i]).toFixed(1)}`)
+            .concat(steps.slice().reverse().map((s, i) => `${mapX(s).toFixed(1)},${mapY(r.p25[steps.length - 1 - i]).toFixed(1)}`)).join(' ');
+
+        svg.push(`<polygon points="${polyOuter}" fill="${rc.fillOuter}" />`);
+        svg.push(`<polygon points="${polyInner}" fill="${rc.fillInner}" />`);
+        svg.push(`<path d="${toPath(r.p05)}" fill="none" stroke="${rc.line}" stroke-width="1.2" stroke-dasharray="4,3" opacity="0.75" />`);
+        svg.push(`<path d="${toPath(r.p95)}" fill="none" stroke="${rc.line}" stroke-width="1.2" stroke-dasharray="4,3" opacity="0.75" />`);
+        svg.push(`<path d="${toPath(r.p50)}" fill="none" stroke="${rc.line}" stroke-width="2.4" />`);
+    }
+
+    // X-axis labels
+    [0, Math.round(maxStep / 2), maxStep].forEach(st => {
+        svg.push(`<text x="${mapX(st).toFixed(1)}" y="${H - 6}" text-anchor="middle" fill="#4A6A70" font-size="9" font-family="monospace">Trade ${st}</text>`);
+    });
+
+    container.innerHTML = `<svg viewBox="0 0 ${W} ${H}" class="w-full h-52 overflow-visible">${svg.join('')}</svg>`;
 }
 
 async function fetchRiskAnalytics() {
@@ -838,10 +1468,12 @@ async function fetchRiskAnalytics() {
         const mc = data.monte_carlo;
         const byStrat = data.by_strategy || [];
 
+        renderMonteCarloChart(mc);
+
         const sbBody = document.getElementById('strategyBreakdownBody');
         if (sbBody) {
             if (byStrat.length === 0) {
-                sbBody.innerHTML = '<tr><td colspan="8" class="py-4 text-center text-[#4A6A70]">No closed trades found in this period.</td></tr>';
+                sbBody.innerHTML = '<tr><td colspan="9" class="py-4 text-center text-[#4A6A70]">No closed trades found in this period.</td></tr>';
             } else {
                 sbBody.innerHTML = byStrat.map(s => {
                     const pnlColor = s.net_pnl >= 0 ? 'text-emerald-400' : 'text-red-400';
@@ -851,9 +1483,20 @@ async function fetchRiskAnalytics() {
                         : s.health_grade === 'C' ? 'bg-amber-500/10 text-amber-400 border-amber-500/30'
                         : 'bg-red-500/10 text-red-400 border-red-500/30';
                     const activeRow = strategyFilter === s.strategy_id ? 'bg-[#00A6B2]/10' : 'hover:bg-[#0D181E]';
+                    const sInfo = getPositionStrategyBadge({
+                        strategy_id: s.strategy_id,
+                        strategy_label: s.strategy_label,
+                        serial_prefix: s.serial_prefix,
+                        magic: s.magic
+                    });
                     return `
                         <tr class="cursor-pointer transition-colors ${activeRow}" onclick="selectStrategyRiskFilter('${s.strategy_id}')">
                             <td class="py-2.5 font-bold text-[#D6E5E3]">${s.strategy_label}</td>
+                            <td class="py-2.5">
+                                <span class="px-1.5 py-0.5 rounded text-[10px] font-bold border ${sInfo.badgeCls}">
+                                    ${sInfo.magic}
+                                </span>
+                            </td>
                             <td class="py-2.5">${s.total_trades} (${s.win_count}W / ${s.loss_count}L)</td>
                             <td class="py-2.5">${Number(s.win_rate_pct).toFixed(1)}%</td>
                             <td class="py-2.5 font-bold ${pnlColor}">${s.net_pnl >= 0 ? '+' : ''}$${Number(s.net_pnl).toFixed(2)}</td>
@@ -925,20 +1568,131 @@ function selectStrategyRiskFilter(strategyId) {
     }
 }
 
+const STRAT_META = {
+    gold_math_scalper: { label: 'Gold Math (OU)', color: '#00A6B2' },
+    gold_bb_scalper: { label: 'Gold BB', color: '#10B981' },
+    order_flow_scalper: { label: 'Order Flow', color: '#F59E0B' },
+    gold_news_sentiment: { label: 'News Sent', color: '#8B5CF6' },
+};
+
+function renderScenarioChart(stratChoice, strategiesMap, scenarios) {
+    const container = document.getElementById('scenarioStressChart');
+    const legendEl = document.getElementById('scenarioChartLegend');
+    const titleEl = document.getElementById('scenarioChartTitle');
+    if (!container || !legendEl) return;
+
+    const multLabels = ['Baseline', '1.5x Volatility', '2.0x Volatility', '3.0x Volatility'];
+    const shortLabels = ['1.0x Base', '1.5x Vol', '2.0x Vol', '3.0x Crisis'];
+
+    let seriesList = [];
+    if (stratChoice === 'ALL' && strategiesMap && Object.keys(strategiesMap).length > 0) {
+        titleEl.innerText = 'Trade Opportunities by Strategy Across Volatility Shocks';
+        seriesList = Object.entries(strategiesMap).map(([sid, rows]) => {
+            const meta = STRAT_META[sid] || { label: sid, color: '#38BDF8' };
+            return {
+                name: meta.label,
+                color: meta.color,
+                values: multLabels.map(lbl => {
+                    const r = (rows || []).find(x => x.label === lbl);
+                    return r ? Number(r.trade_opportunities || 0) : 0;
+                }),
+            };
+        });
+    } else {
+        const meta = STRAT_META[stratChoice] || { label: stratChoice, color: '#00A6B2' };
+        titleEl.innerText = `${meta.label}: Signals & Long/Short Exposure Across Volatility Shocks`;
+        const rows = (strategiesMap && strategiesMap[stratChoice]) || scenarios || [];
+        seriesList = [
+            {
+                name: 'Trade Signals',
+                color: '#00A6B2',
+                values: multLabels.map(lbl => Number((rows.find(x => x.label === lbl) || {}).trade_opportunities || 0)),
+            },
+            {
+                name: 'Long Bars',
+                color: '#10B981',
+                values: multLabels.map(lbl => Number((rows.find(x => x.label === lbl) || {}).long_bars || 0)),
+            },
+            {
+                name: 'Short Bars',
+                color: '#F43F5E',
+                values: multLabels.map(lbl => Number((rows.find(x => x.label === lbl) || {}).short_bars || 0)),
+            },
+        ];
+    }
+
+    legendEl.innerHTML = seriesList.map(s => `
+        <span class="flex items-center gap-1.5 text-[#D6E5E3]">
+            <span class="w-2.5 h-2.5 rounded-sm inline-block" style="background:${s.color}"></span>
+            ${s.name}
+        </span>
+    `).join('');
+
+    const allVals = seriesList.flatMap(s => s.values);
+    const maxVal = Math.max(1, ...allVals);
+    const W = 720, H = 180;
+    const padL = 36, padR = 16, padT = 18, padB = 26;
+    const plotW = W - padL - padR;
+    const plotH = H - padT - padB;
+    const groupW = plotW / multLabels.length;
+    const nSeries = seriesList.length;
+    const barW = Math.min(28, (groupW * 0.72) / Math.max(1, nSeries));
+    const barsTotalW = barW * nSeries + (nSeries - 1) * 4;
+
+    let svgParts = [];
+    // Horizontal gridlines
+    for (let g = 0; g <= 4; g++) {
+        const y = padT + (plotH * g) / 4;
+        const val = Math.round(maxVal * (1 - g / 4));
+        svgParts.push(`<line x1="${padL}" y1="${y}" x2="${W - padR}" y2="${y}" stroke="#16252C" stroke-dasharray="3,3" />`);
+        svgParts.push(`<text x="${padL - 6}" y="${y + 3}" text-anchor="end" fill="#4A6A70" font-size="9" font-family="monospace">${val}</text>`);
+    }
+
+    // Grouped bars
+    multLabels.forEach((lbl, gi) => {
+        const groupCenter = padL + groupW * (gi + 0.5);
+        const startX = groupCenter - barsTotalW / 2;
+        seriesList.forEach((s, si) => {
+            const v = s.values[gi] || 0;
+            const bh = (v / maxVal) * plotH;
+            const x = startX + si * (barW + 4);
+            const y = padT + plotH - bh;
+            svgParts.push(`
+                <g>
+                    <rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${barW.toFixed(1)}" height="${Math.max(1, bh).toFixed(1)}" rx="2" fill="${s.color}" opacity="0.9">
+                        <title>${s.name} (${shortLabels[gi]}): ${v}</title>
+                    </rect>
+                    ${v > 0 ? `<text x="${(x + barW / 2).toFixed(1)}" y="${Math.max(10, y - 4).toFixed(1)}" text-anchor="middle" fill="#D6E5E3" font-size="8.5" font-family="monospace">${v}</text>` : ''}
+                </g>
+            `);
+        });
+        svgParts.push(`<text x="${groupCenter.toFixed(1)}" y="${H - 7}" text-anchor="middle" fill="#A0B4B0" font-size="10" font-family="monospace">${shortLabels[gi]}</text>`);
+    });
+
+    container.innerHTML = `<svg viewBox="0 0 ${W} ${H}" class="w-full h-48 overflow-visible">${svgParts.join('')}</svg>`;
+}
+
 async function fetchScenarioStress() {
     const sym = document.getElementById('cfgSymbol')?.value.trim() || 'XAUUSD';
-    const tf = document.getElementById('cfgTimeframe')?.value || 'M15';
-    const strat = document.getElementById('cfgStrategy')?.value || 'gold_math_scalper';
+    const stratChoice = document.getElementById('scenarioStrategySelect')?.value || 'ALL';
+    const slotIds = ['gold_math_scalper', 'gold_bb_scalper', 'gold_news_sentiment', 'order_flow_scalper'];
+    const refSid = stratChoice === 'ALL'
+        ? (slotIds.find(sid => document.getElementById(`slot_${sid}_enabled`)?.checked) || 'gold_math_scalper')
+        : stratChoice;
+    const tf = document.getElementById(`slot_${refSid}_tf`)?.value || 'M15';
 
     try {
-        const res = await fetch(`/api/mt5/risk/scenarios?symbol=${sym}&timeframe=${tf}&strategy_id=${strat}`);
+        const res = await fetch(`/api/mt5/risk/scenarios?symbol=${sym}&timeframe=${tf}&strategy_id=${stratChoice}`);
         if (!res.ok) return;
         const data = await res.json();
         const sc = data.data?.scenarios || [];
+        const strategiesMap = data.data?.strategies || {};
+
+        renderScenarioChart(stratChoice, strategiesMap, sc);
 
         const tbody = document.getElementById('scenarioTableBody');
         if (sc.length === 0) {
-            tbody.innerHTML = `<tr><td colspan="6" class="py-4 text-center text-[#4A6A70]">No scenario results generated.</td></tr>`;
+            tbody.innerHTML = `<tr><td colspan="7" class="py-4 text-center text-[#4A6A70]">No scenario results generated.</td></tr>`;
             return;
         }
 
@@ -946,9 +1700,11 @@ async function fetchScenarioStress() {
             let resBadge = "bg-emerald-500/10 text-emerald-400 border border-emerald-500/30";
             if (s.resilience === "SURVIVES") resBadge = "bg-cyan-500/10 text-cyan-400 border border-cyan-500/30";
             if (s.resilience === "CIRCUIT_BREAKER_ACTIVE") resBadge = "bg-amber-500/10 text-amber-400 border border-amber-500/30";
+            const meta = STRAT_META[s.strategy_id] || { label: s.strategy_id || stratChoice, color: '#D6E5E3' };
 
             return `
                 <tr class="hover:bg-[#111A20] transition-colors">
+                    <td class="py-2.5 font-bold" style="color:${meta.color}">${meta.label}</td>
                     <td class="py-2.5 font-bold text-[#D6E5E3]">${s.label}</td>
                     <td class="py-2.5 text-amber-400">${s.multiplier.toFixed(1)}x ATR</td>
                     <td class="py-2.5">${s.trade_opportunities} signals</td>
@@ -967,10 +1723,292 @@ async function fetchScenarioStress() {
     }
 }
 
-// Start polling
+function onRegimeDatePresetChange() {
+    const preset = document.getElementById('regimeDatePreset')?.value || '14';
+    const customBox = document.getElementById('regimeCustomDateBox');
+    if (preset === 'custom') {
+        if (customBox) customBox.classList.remove('hidden');
+        const endEl = document.getElementById('regimeEndDate');
+        const startEl = document.getElementById('regimeStartDate');
+        if (endEl && !endEl.value) {
+            const now = new Date();
+            endEl.value = now.toISOString().slice(0, 10);
+            const past = new Date(now.getTime() - 14 * 86400000);
+            if (startEl && !startEl.value) startEl.value = past.toISOString().slice(0, 10);
+        }
+    } else {
+        if (customBox) customBox.classList.add('hidden');
+        fetchRegimeAnalysis();
+    }
+}
+
+async function fetchRegimeAnalysis() {
+    const sym = document.getElementById('regimeAssetSelect')?.value || 'XAUUSD';
+    const tf = document.getElementById('regimeTimeframeSelect')?.value || 'H1';
+    const preset = document.getElementById('regimeDatePreset')?.value || '14';
+    const srcBadge = document.getElementById('regimeSourceBadge');
+    if (srcBadge) srcBadge.innerText = 'ANALYZING...';
+
+    let qs = `symbol=${encodeURIComponent(sym)}&timeframe=${encodeURIComponent(tf)}`;
+    if (preset === 'custom') {
+        const sDate = document.getElementById('regimeStartDate')?.value;
+        const eDate = document.getElementById('regimeEndDate')?.value;
+        if (sDate) qs += `&start_date=${encodeURIComponent(sDate)}`;
+        if (eDate) qs += `&end_date=${encodeURIComponent(eDate)}`;
+    } else {
+        qs += `&days=${encodeURIComponent(preset)}`;
+    }
+
+    try {
+        const res = await fetch(`/api/mt5/regime/analyze?${qs}`);
+        if (!res.ok) return;
+        const payload = await res.json();
+        const d = payload.data || {};
+        if (d.status !== 'OK') {
+            if (srcBadge) srcBadge.innerText = 'NO DATA';
+            document.getElementById('regimeTimelineChart').innerText = d.message || 'Insufficient data.';
+            return;
+        }
+
+        if (srcBadge) srcBadge.innerText = `${d.data_source || 'DB'} | ${d.bars_analyzed} bars | $${d.current_price}`;
+        const spanEl = document.getElementById('regimeDateSpanLabel');
+        if (spanEl && Array.isArray(d.date_range) && d.date_range.length === 2) {
+            spanEl.innerText = `(${d.date_range[0]} \u2192 ${d.date_range[1]} UTC)`;
+        }
+        const formulaEl = document.getElementById('regimeFormulaBadge');
+        if (formulaEl && d.vol_ratio_formula) {
+            formulaEl.innerText = `Formula: ${d.vol_ratio_formula}`;
+        }
+        const cur = d.current_bar || {};
+
+        const volColorMap = {
+            'SQUEEZE': 'text-cyan-400',
+            'NORMAL': 'text-emerald-400',
+            'EXPANDING': 'text-amber-400',
+            'EXTREME': 'text-red-400',
+        };
+        const curVolEl = document.getElementById('regCurVol');
+        const pct1y = cur.vol_pct_1y !== undefined ? `${cur.vol_pct_1y}%` : '-';
+        curVolEl.innerText = `${cur.vol_regime || '-'} (${pct1y} 1Y)`;
+        curVolEl.className = `text-lg font-mono font-bold mt-1 ${volColorMap[cur.vol_regime] || 'text-[#D6E5E3]'}`;
+        document.getElementById('regCurConf').innerText = `Confidence: ${cur.regime_confidence_pct}% | YZ Ann: ${cur.yz_vol_ann_pct ?? '-'}%`;
+
+        const stateColorMap = {
+            'TREND_CASCADE': 'text-red-400',
+            'HIGH_VOL_CHOP': 'text-purple-400',
+            'HIGH_VOL_TRANSITION': 'text-amber-400',
+            'CLEAN_TREND': 'text-emerald-400',
+            'SQUEEZE': 'text-cyan-400',
+            'CALM_RANGE': 'text-zinc-300',
+        };
+        const curPollEl = document.getElementById('regCurPoll');
+        const mktState = cur.market_state || cur.poll_status || '-';
+        curPollEl.innerText = mktState;
+        curPollEl.className = `text-lg font-mono font-bold mt-1 ${stateColorMap[mktState] || 'text-[#D6E5E3]'}`;
+        const kerTxt = cur.ker !== undefined ? `${cur.ker} (${cur.ker_state || ''})` : '-';
+        document.getElementById('regCurHorizon').innerText = `KER: ${kerTxt} | Poll: ${cur.poll_status || '-'} (H=${cur.horizon_score >= 0 ? '+' : ''}${cur.horizon_score})`;
+
+        document.getElementById('regPersistProb').innerText = `${cur.persistence_prob_pct}%`;
+        const pCI = cur.persistence_ci_95_pct || [0, 100];
+        document.getElementById('regPersistCI').innerText = `95% CI: [${pCI[0]}%, ${pCI[1]}%] (n=${cur.sample_matches || 0})`;
+
+        const vrCI = cur.vol_ratio_ci_95 || [0, 0];
+        document.getElementById('regVolRatio').innerText = `YZ Ratio: ${cur.vol_ratio_1h_1d}x [${vrCI[0]}-${vrCI[1]}]`;
+        const flCI = cur.flow_delta_ci_95 || [0, 0];
+        document.getElementById('regFlowCI').innerText = `Flow: ${cur.flow_delta_1h >= 0 ? '+' : ''}${cur.flow_delta_1h} [${flCI[0]}, ${flCI[1]}]`;
+
+        document.getElementById('regRoutingHint').innerHTML = `<i class="fas fa-route text-[#00A6B2] mr-1.5"></i> ${cur.routing_hint || '-'}`;
+        const v2NoteEl = document.getElementById('regV2Roadmap');
+        if (v2NoteEl && d.v2_upgrade_note) {
+            v2NoteEl.innerText = d.v2_upgrade_note;
+        }
+
+        // Render past vol distribution bars
+        const volDist = d.past_vol_distribution || {};
+        const volColors = { SQUEEZE: '#22D3EE', NORMAL: '#10B981', EXPANDING: '#F59E0B', EXTREME: '#F43F5E' };
+        document.getElementById('regPastVolBars').innerHTML = Object.entries(volDist).map(([k, v]) => `
+            <div>
+                <div class="flex justify-between text-[10px] mb-0.5">
+                    <span>${k}</span>
+                    <span class="text-[#A0B4B0]">${v.pct}% (${v.count})</span>
+                </div>
+                <div class="w-full bg-[#111A20] rounded h-1.5 overflow-hidden">
+                    <div class="h-1.5 rounded" style="width:${Math.min(100, v.pct)}%; background:${volColors[k] || '#00A6B2'}"></div>
+                </div>
+            </div>
+        `).join('');
+
+        // Render past V2 market state distribution bars (falls back to poll dist if legacy)
+        const stateDist = d.past_state_distribution || d.past_poll_distribution || {};
+        const stateColors = {
+            TREND_CASCADE: '#F43F5E',
+            HIGH_VOL_CHOP: '#A855F7',
+            HIGH_VOL_TRANSITION: '#F59E0B',
+            CLEAN_TREND: '#10B981',
+            CALM_RANGE: '#64748B',
+            SQUEEZE: '#22D3EE',
+            WORSE_EXTREME: '#EF4444',
+            WORSE_TREND: '#F97316',
+            NEUTRAL_RANGE: '#64748B',
+            BETTER_TREND: '#22C55E',
+            BETTER_EXTREME: '#10B981',
+        };
+        document.getElementById('regPastPollBars').innerHTML = Object.entries(stateDist).map(([k, v]) => `
+            <div>
+                <div class="flex justify-between text-[10px] mb-0.5">
+                    <span>${k}</span>
+                    <span class="text-[#A0B4B0]">${v.pct}% (${v.count})</span>
+                </div>
+                <div class="w-full bg-[#111A20] rounded h-1.5 overflow-hidden">
+                    <div class="h-1.5 rounded" style="width:${Math.min(100, v.pct)}%; background:${stateColors[k] || '#64748B'}"></div>
+                </div>
+            </div>
+        `).join('');
+
+        // Render SVG Timeline of V2 1Y Vol Percentile + KER Efficiency
+        renderRegimeTimeline(d.timeline || []);
+    } catch (e) {
+        console.error('Error fetching regime analysis:', e);
+    }
+}
+
+function renderRegimeTimeline(tl) {
+    const el = document.getElementById('regimeTimelineChart');
+    if (!el || tl.length < 2) return;
+
+    const W = 720, H = 195;
+    const padL = 38, padR = 14, padT = 16, padB = 24;
+    const plotW = W - padL - padR;
+    const plotH = H - padT - padB;
+
+    const hasPct = tl[0] && tl[0].vol_pct_1y !== undefined;
+    const minY = 0;
+    const maxY = 100;
+    const toY = v => padT + plotH - ((Math.max(minY, Math.min(maxY, v)) - minY) / (maxY - minY)) * plotH;
+    const toX = idx => padL + (idx / Math.max(1, tl.length - 1)) * plotW;
+
+    let parts = [];
+    // Regime background bands (distinguish TREND_CASCADE vs HIGH_VOL_CHOP)
+    const barW = plotW / tl.length;
+    tl.forEach((pt, idx) => {
+        let bg = 'transparent';
+        if (pt.market_state === 'HIGH_VOL_CHOP') bg = 'rgba(168,85,247,0.18)';
+        else if (pt.market_state === 'TREND_CASCADE' || pt.vol_regime === 'EXTREME') bg = 'rgba(244,63,94,0.17)';
+        else if (pt.vol_regime === 'EXPANDING') bg = 'rgba(245,158,11,0.10)';
+        else if (pt.vol_regime === 'SQUEEZE') bg = 'rgba(34,211,238,0.08)';
+        if (bg !== 'transparent') {
+            parts.push(`<rect x="${(padL + idx * barW).toFixed(1)}" y="${padT}" width="${Math.ceil(barW).toFixed(1)}" height="${plotH}" fill="${bg}" />`);
+        }
+    });
+
+    // Reference 1Y Percentile threshold lines: 20% Squeeze, 75% Expanding, 90% Extreme
+    const y20 = toY(20);
+    const y50 = toY(50);
+    const y75 = toY(75);
+    const y90 = toY(90);
+    parts.push(`<line x1="${padL}" y1="${y20.toFixed(1)}" x2="${W - padR}" y2="${y20.toFixed(1)}" stroke="#22D3EE" stroke-dasharray="2,3" opacity="0.45" />`);
+    parts.push(`<line x1="${padL}" y1="${y50.toFixed(1)}" x2="${W - padR}" y2="${y50.toFixed(1)}" stroke="#1E3138" stroke-dasharray="2,2" />`);
+    parts.push(`<line x1="${padL}" y1="${y75.toFixed(1)}" x2="${W - padR}" y2="${y75.toFixed(1)}" stroke="#F59E0B" stroke-dasharray="4,3" opacity="0.7" />`);
+    parts.push(`<line x1="${padL}" y1="${y90.toFixed(1)}" x2="${W - padR}" y2="${y90.toFixed(1)}" stroke="#F43F5E" stroke-dasharray="4,3" opacity="0.75" />`);
+    parts.push(`<text x="${padL - 4}" y="${(y20 + 3).toFixed(1)}" text-anchor="end" fill="#22D3EE" font-size="9" font-family="monospace">20%</text>`);
+    parts.push(`<text x="${padL - 4}" y="${(y50 + 3).toFixed(1)}" text-anchor="end" fill="#4A6A70" font-size="9" font-family="monospace">50%</text>`);
+    parts.push(`<text x="${padL - 4}" y="${(y75 + 3).toFixed(1)}" text-anchor="end" fill="#F59E0B" font-size="9" font-family="monospace">75%</text>`);
+    parts.push(`<text x="${padL - 4}" y="${(y90 + 3).toFixed(1)}" text-anchor="end" fill="#F43F5E" font-size="9" font-family="monospace">90%</text>`);
+
+    // Secondary polyline for Kaufman Efficiency Ratio (KER * 100%)
+    if (tl[0] && tl[0].ker !== undefined) {
+        const kerPts = tl.map((pt, idx) => `${toX(idx).toFixed(1)},${toY(Number(pt.ker || 0) * 100).toFixed(1)}`).join(' ');
+        parts.push(`<polyline fill="none" stroke="#A78BFA" stroke-width="1.2" stroke-dasharray="3,2" opacity="0.75" points="${kerPts}" />`);
+    }
+
+    // Primary polyline for 1Y Vol Percentile (0-100%)
+    const pts = tl.map((pt, idx) => {
+        const val = hasPct ? Number(pt.vol_pct_1y ?? 50) : Math.min(100, Number(pt.vol_ratio || 1.0) * 50);
+        return `${toX(idx).toFixed(1)},${toY(val).toFixed(1)}`;
+    }).join(' ');
+    parts.push(`<polyline fill="none" stroke="#22D3EE" stroke-width="1.8" points="${pts}" />`);
+
+    // X-axis labels (start, mid, end)
+    [0, Math.floor(tl.length / 2), tl.length - 1].forEach(idx => {
+        if (tl[idx]) {
+            const shortLbl = String(tl[idx].t || '').slice(5);
+            parts.push(`<text x="${toX(idx).toFixed(1)}" y="${H - 6}" text-anchor="middle" fill="#4A6A70" font-size="9" font-family="monospace">${shortLbl}</text>`);
+        }
+    });
+
+    // Interactive hover elements
+    parts.push(`<line id="regHoverLine" x1="0" y1="${padT}" x2="0" y2="${padT + plotH}" stroke="#94A3B8" stroke-width="1" stroke-dasharray="3,2" style="display:none;" />`);
+    parts.push(`<circle id="regHoverDot" cx="0" cy="0" r="4" fill="#22D3EE" stroke="#060D11" stroke-width="1.5" style="display:none;" />`);
+    parts.push(`<rect id="regHoverOverlay" x="${padL}" y="${padT}" width="${plotW}" height="${plotH}" fill="transparent" style="cursor:crosshair;" />`);
+
+    el.innerHTML = `
+        <svg id="regTimelineSvg" viewBox="0 0 ${W} ${H}" class="w-full h-52 overflow-visible">${parts.join('')}</svg>
+        <div id="regHoverTooltip" class="hidden pointer-events-none absolute z-20 bg-[#060D11]/95 border border-[#1A2A30] rounded px-2.5 py-1.5 text-[10px] font-mono text-[#D6E5E3] shadow-lg whitespace-nowrap"></div>
+    `;
+
+    const svgEl = document.getElementById('regTimelineSvg');
+    const overlay = document.getElementById('regHoverOverlay');
+    const hLine = document.getElementById('regHoverLine');
+    const hDot = document.getElementById('regHoverDot');
+    const tip = document.getElementById('regHoverTooltip');
+    if (!svgEl || !overlay || !hLine || !hDot || !tip) return;
+
+    overlay.addEventListener('mousemove', (evt) => {
+        const ctm = svgEl.getScreenCTM();
+        if (!ctm) return;
+        const ptSvg = svgEl.createSVGPoint();
+        ptSvg.x = evt.clientX;
+        ptSvg.y = evt.clientY;
+        const localPt = ptSvg.matrixTransform(ctm.inverse());
+        const svgX = localPt.x;
+        const rel = Math.max(0, Math.min(1, (svgX - padL) / plotW));
+        const idx = Math.round(rel * (tl.length - 1));
+        const pt = tl[idx];
+        if (!pt) return;
+
+        const yVal = hasPct ? Number(pt.vol_pct_1y ?? 50) : Math.min(100, Number(pt.vol_ratio || 1.0) * 50);
+        const px = toX(idx);
+        const py = toY(yVal);
+        hLine.setAttribute('x1', px.toFixed(1));
+        hLine.setAttribute('x2', px.toFixed(1));
+        hLine.style.display = '';
+        hDot.setAttribute('cx', px.toFixed(1));
+        hDot.setAttribute('cy', py.toFixed(1));
+        hDot.style.display = '';
+
+        const regColor = pt.vol_regime === 'EXTREME' ? '#F43F5E' : (pt.vol_regime === 'EXPANDING' ? '#F59E0B' : (pt.vol_regime === 'SQUEEZE' ? '#22D3EE' : '#10B981'));
+        const stColor = pt.market_state === 'HIGH_VOL_CHOP' ? '#A855F7' : (pt.market_state === 'TREND_CASCADE' ? '#F43F5E' : '#10B981');
+        tip.innerHTML = `
+            <div class="text-[#00A6B2] font-bold">${pt.t} UTC</div>
+            <div>Price: <span class="text-white font-bold">$${pt.close}</span></div>
+            <div>1Y Vol Pct: <span class="font-bold" style="color:${regColor}">${pt.vol_pct_1y ?? '-'}% (${pt.vol_regime})</span></div>
+            <div>YZ Ratio: <span class="text-[#D6E5E3]">${pt.vol_ratio}x</span> | Ann: <span class="text-[#D6E5E3]">${pt.yz_vol_ann_pct ?? '-'}%</span></div>
+            <div>KER: <span class="font-bold text-violet-300">${pt.ker ?? '-'}</span> | State: <span class="font-bold" style="color:${stColor}">${pt.market_state || '-'}</span></div>
+            <div class="text-[#A0B4B0]">Flow: ${pt.poll_status} (H=${pt.horizon_score >= 0 ? '+' : ''}${pt.horizon_score})</div>
+        `;
+        tip.classList.remove('hidden');
+
+        const contRect = el.getBoundingClientRect();
+        let leftPx = evt.clientX - contRect.left + 12;
+        if (leftPx + 215 > contRect.width) leftPx = evt.clientX - contRect.left - 220;
+        let topPx = evt.clientY - contRect.top - 72;
+        if (topPx < 4) topPx = evt.clientY - contRect.top + 12;
+        tip.style.left = `${Math.max(4, leftPx)}px`;
+        tip.style.top = `${topPx}px`;
+    });
+
+    overlay.addEventListener('mouseleave', () => {
+        hLine.style.display = 'none';
+        hDot.style.display = 'none';
+        tip.classList.add('hidden');
+    });
+}
+
+// Start polling (stagger heavy analytical decks so live status paints immediately)
 fetchEngineStatus();
-fetchRiskAnalytics();
-fetchScenarioStress();
+setTimeout(fetchRiskAnalytics, 150);
+setTimeout(fetchRegimeAnalysis, 350);
+setTimeout(fetchScenarioStress, 600);
 pollTimer = setInterval(fetchEngineStatus, 2500);
 </script>
 {% endblock %}

@@ -11,7 +11,8 @@ from .routers import (
     portfolio, backtest, trade_alerts, research, casino, 
     paper_trading, voice, earnings, auth_router, sitrep, system,
     mt5_trading,
-    copilot
+    copilot,
+    polymarket
 )
 from .config import get_settings
 from .auth import get_optional_current_user
@@ -41,19 +42,16 @@ async def startup_event():
     import threading
     record_pid("server", os.getpid())
     apply_low_process_priority()
-    # Run DB integrity preflight check in background to auto-heal any disk page corruption
-    threading.Thread(target=ensure_database_integrity, daemon=True).start()
+    # Defer DB integrity preflight check by 30s so it doesn't compete with initial page load
+    t_db_check = threading.Timer(30.0, ensure_database_integrity)
+    t_db_check.daemon = True
+    t_db_check.start()
     start_background_worker()
     threading.Thread(target=preseed_portfolio_logos, daemon=True).start()
 
 @app.on_event("shutdown")
 async def shutdown_event():
     from .services.process_manager import stop_all_processes
-    from .services.db_integrity import sync_database_buffers
-    try:
-        sync_database_buffers()
-    except Exception:
-        pass
     stop_all_processes(skip_current=True)
 
 # --- API Routes ---
@@ -76,6 +74,7 @@ app.include_router(sitrep.router, prefix="/api/v1/sitrep", tags=["sitrep"])
 app.include_router(system.router, prefix="/api/v1", tags=["system"])
 app.include_router(mt5_trading.router)
 app.include_router(copilot.router, prefix="/api/v1", tags=["copilot"])
+app.include_router(polymarket.router, prefix="/api/v1/polymarket", tags=["polymarket"])
 
 # --- Static files (for CSS, JS, images) ---
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -132,6 +131,10 @@ async def alerts_page(request: Request):
 @app.get("/taxonomy", response_class=HTMLResponse)
 async def taxonomy_page(request: Request):
     return templates.TemplateResponse(request, "taxonomy.html")
+
+@app.get("/polymarket", response_class=HTMLResponse)
+async def polymarket_page(request: Request):
+    return templates.TemplateResponse(request, "polymarket.html")
 
 @app.get("/stat-arb", response_class=HTMLResponse)
 @app.get("/guerilla", response_class=HTMLResponse)

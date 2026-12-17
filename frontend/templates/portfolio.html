@@ -130,6 +130,9 @@
         <button id="tabAnalytics" class="px-6 py-3 text-[#4A6A70] border-b-2 border-transparent flex items-center gap-2 hover:text-[#00E5F2] transition-colors focus:outline-none">
             <i class="fas fa-chart-line"></i> Analytics & History
         </button>
+        <button id="tabOptimizer" class="px-6 py-3 text-[#4A6A70] border-b-2 border-transparent flex items-center gap-2 hover:text-emerald-400 transition-colors focus:outline-none">
+            <i class="fas fa-balance-scale text-emerald-400"></i> Book 2: Optimizer & Sheets
+        </button>
     </div>
 
     <!-- Tab Contents -->
@@ -643,6 +646,136 @@
             </div>
         </div>
 
+        <!-- Tab 4: Book 2 Fundamental Optimizer & Financial Sheets -->
+        <div id="contentOptimizer" class="hidden space-y-6">
+            <div class="card p-5 bg-[#0A161C] border border-emerald-500/30 rounded-lg space-y-4 font-mono">
+                <div class="flex flex-wrap items-center justify-between gap-3 border-b border-[#1A2A30] pb-3">
+                    <div>
+                        <h2 class="text-sm font-bold text-emerald-400 uppercase tracking-wider flex items-center gap-2">
+                            <i class="fas fa-balance-scale"></i> Book 2 — Company Assets Fundamental & Risk-Parity Optimizer
+                        </h2>
+                        <p class="text-[11px] text-[#8BA4A8] mt-0.5">Ledoit-Wolf Shrinkage Covariance (yfinance 1Y) • Financial-Sheet Cash-Flow Quality (0-100) • DeepSeek Sentiment</p>
+                    </div>
+                    <button id="runOptimizerBtn" onclick="runBook2Optimizer()" class="px-4 py-2 bg-emerald-500 hover:bg-emerald-400 text-[#060A0D] font-bold text-xs rounded transition-all flex items-center gap-2">
+                        <i class="fas fa-calculator"></i> Run Optimization
+                    </button>
+                </div>
+
+                <div class="grid grid-cols-1 md:grid-cols-12 gap-3 text-xs">
+                    <div class="md:col-span-5">
+                        <label class="block text-[10px] text-[#4A6A70] uppercase mb-1">Company Basket (comma-separated, blank = current holdings / Book 2 core)</label>
+                        <input id="optTickers" type="text" value="AAPL,MSFT,NVDA,GOOGL,AMZN,META,JPM,LLY,PG,COST,WMT,UNH" class="w-full bg-[#060D11] border border-[#1A2A30] rounded px-3 py-1.5 text-[#D6E5E3] text-xs">
+                    </div>
+                    <div class="md:col-span-3">
+                        <label class="block text-[10px] text-[#4A6A70] uppercase mb-1">Optimization Method</label>
+                        <select id="optMethod" class="w-full bg-[#060D11] border border-[#1A2A30] rounded px-2.5 py-1.5 text-[#D6E5E3] text-xs">
+                            <option value="fundamental_tilted_rp" selected>Fundamental + Sentiment Risk Parity</option>
+                            <option value="risk_parity">Equal Risk Contribution (ERC)</option>
+                            <option value="max_sharpe">Constrained Max Sharpe</option>
+                            <option value="min_variance">Global Min Variance (Defensive)</option>
+                        </select>
+                    </div>
+                    <div class="md:col-span-2">
+                        <label class="block text-[10px] text-[#4A6A70] uppercase mb-1">Budget ($ USD)</label>
+                        <input id="optBudget" type="number" value="10000" min="500" step="500" class="w-full bg-[#060D11] border border-[#1A2A30] rounded px-2.5 py-1.5 text-[#D6E5E3] text-xs">
+                    </div>
+                    <div class="md:col-span-2">
+                        <label class="block text-[10px] text-[#4A6A70] uppercase mb-1">Max Weight (%)</label>
+                        <input id="optMaxWeight" type="number" value="20" min="10" max="50" step="1" class="w-full bg-[#060D11] border border-[#1A2A30] rounded px-2.5 py-1.5 text-[#D6E5E3] text-xs">
+                    </div>
+                </div>
+
+                <!-- Portfolio Summary KPIs -->
+                <div id="optMetricsGrid" class="hidden grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 pt-2">
+                    <div class="bg-[#060D11] border border-[#1A2A30] rounded p-3">
+                        <div class="text-[10px] text-[#4A6A70] uppercase">Exp. Return</div>
+                        <div id="optExpRet" class="text-lg font-bold text-emerald-400">--</div>
+                    </div>
+                    <div class="bg-[#060D11] border border-[#1A2A30] rounded p-3">
+                        <div class="text-[10px] text-[#4A6A70] uppercase">Annual Vol</div>
+                        <div id="optAnnVol" class="text-lg font-bold text-amber-300">--</div>
+                    </div>
+                    <div class="bg-[#060D11] border border-[#1A2A30] rounded p-3">
+                        <div class="text-[10px] text-[#4A6A70] uppercase">Sharpe Ratio</div>
+                        <div id="optSharpe" class="text-lg font-bold text-[#00E5F2]">--</div>
+                    </div>
+                    <div class="bg-[#060D11] border border-[#1A2A30] rounded p-3">
+                        <div class="text-[10px] text-[#4A6A70] uppercase">Diversification</div>
+                        <div id="optDivRatio" class="text-lg font-bold text-purple-300">--</div>
+                    </div>
+                    <div class="bg-[#060D11] border border-[#1A2A30] rounded p-3">
+                        <div class="text-[10px] text-[#4A6A70] uppercase">Avg Pair Corr</div>
+                        <div id="optAvgCorr" class="text-lg font-bold text-[#D6E5E3]">--</div>
+                    </div>
+                    <div class="bg-[#060D11] border border-[#1A2A30] rounded p-3">
+                        <div class="text-[10px] text-[#4A6A70] uppercase">Weighted Quality</div>
+                        <div id="optFundScore" class="text-lg font-bold text-emerald-300">--</div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Allocation & Rebalance Plan Table -->
+            <div class="card p-0 overflow-hidden font-mono">
+                <div class="bg-[#111C21] px-5 py-3 border-b border-[#1A2A30] flex justify-between items-center">
+                    <h3 class="text-xs text-[#E8F1F0] uppercase tracking-wider font-bold">Target Allocation & Rebalance Plan</h3>
+                    <span id="optExcludedNote" class="text-[11px] text-rose-400"></span>
+                </div>
+                <div class="overflow-x-auto">
+                    <table class="w-full text-left border-collapse min-w-[920px] text-xs">
+                        <thead>
+                            <tr class="border-b border-[#1A2A30] text-[10px] text-[#4A6A70] bg-[#0c1417] uppercase">
+                                <th class="px-4 py-2.5">Ticker</th>
+                                <th class="px-3 py-2.5">Grade</th>
+                                <th class="px-3 py-2.5">Target Wt</th>
+                                <th class="px-3 py-2.5">Risk Contrib</th>
+                                <th class="px-3 py-2.5">Target ($)</th>
+                                <th class="px-3 py-2.5">Delta ($)</th>
+                                <th class="px-3 py-2.5">Action</th>
+                                <th class="px-3 py-2.5">FCF Yield</th>
+                                <th class="px-3 py-2.5">Op Margin</th>
+                                <th class="px-3 py-2.5">Debt/Eq</th>
+                                <th class="px-3 py-2.5">Sent</th>
+                                <th class="px-3 py-2.5">Statements</th>
+                            </tr>
+                        </thead>
+                        <tbody id="optTableBody" class="text-[#D6E5E3]">
+                            <tr><td colspan="12" class="px-5 py-8 text-center text-[#4A6A70]">Click "Run Optimization" to compute covariance-optimal Book 2 allocations.</td></tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+
+            <!-- Financial Statements & Cash Flow Inspector -->
+            <div id="financialSheetsCard" class="hidden card p-5 bg-[#0A161C] border border-[#00A6B2]/40 rounded-lg space-y-4 font-mono">
+                <div class="flex items-center justify-between border-b border-[#1A2A30] pb-2">
+                    <div>
+                        <h3 id="fsTitle" class="text-sm font-bold text-[#00E5F2] uppercase">Financial Sheets Inspector</h3>
+                        <p id="fsSubtitle" class="text-[11px] text-[#8BA4A8]"></p>
+                    </div>
+                    <button onclick="document.getElementById('financialSheetsCard').classList.add('hidden')" class="text-xs text-[#4A6A70] hover:text-white px-2 py-1">✕ Close</button>
+                </div>
+                <div class="overflow-x-auto">
+                    <table class="w-full text-left border-collapse text-xs">
+                        <thead>
+                            <tr class="border-b border-[#1A2A30] text-[10px] text-[#4A6A70] bg-[#060D11] uppercase">
+                                <th class="px-3 py-2">Year</th>
+                                <th class="px-3 py-2">Revenue ($B)</th>
+                                <th class="px-3 py-2">Op Margin</th>
+                                <th class="px-3 py-2">Net Inc ($B)</th>
+                                <th class="px-3 py-2">Op Cash Flow ($B)</th>
+                                <th class="px-3 py-2">Free Cash Flow ($B)</th>
+                                <th class="px-3 py-2">FCF Margin</th>
+                                <th class="px-3 py-2">Cash Conv</th>
+                                <th class="px-3 py-2">Net Debt ($B)</th>
+                                <th class="px-3 py-2">Curr Ratio</th>
+                            </tr>
+                        </thead>
+                        <tbody id="fsTableBody" class="text-[#D6E5E3]"></tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+
         <!-- Tab 3: Analytics & History -->
         <div id="contentAnalytics" class="hidden space-y-6">
             
@@ -1075,10 +1208,12 @@
         const tabPositions = document.getElementById("tabPositions");
         const tabAI = document.getElementById("tabAI");
         const tabAnalytics = document.getElementById("tabAnalytics");
+        const tabOptimizer = document.getElementById("tabOptimizer");
         
         tabPositions.addEventListener("click", () => switchTab("positions"));
         tabAI.addEventListener("click", () => switchTab("ai"));
         tabAnalytics.addEventListener("click", () => switchTab("analytics"));
+        if (tabOptimizer) tabOptimizer.addEventListener("click", () => switchTab("optimizer"));
 
         // Pagination Buttons Interactivity
         document.getElementById("prevPageBtn").addEventListener("click", () => {
@@ -1157,21 +1292,25 @@
         const tabPaper = document.getElementById("tabPaper");
         const tabAI = document.getElementById("tabAI");
         const tabAnalytics = document.getElementById("tabAnalytics");
+        const tabOptimizer = document.getElementById("tabOptimizer");
         
         const contentPositions = document.getElementById("contentPositions");
         const contentPaper = document.getElementById("contentPaper");
         const contentAI = document.getElementById("contentAI");
         const contentAnalytics = document.getElementById("contentAnalytics");
+        const contentOptimizer = document.getElementById("contentOptimizer");
 
         tabPositions.className = "px-6 py-3 text-[#4A6A70] border-b-2 border-transparent flex items-center gap-2 hover:text-[#00E5F2] transition-colors focus:outline-none";
         if (tabPaper) tabPaper.className = "px-6 py-3 text-[#4A6A70] border-b-2 border-transparent flex items-center gap-2 hover:text-[#00E5F2] transition-colors focus:outline-none";
         tabAI.className = "px-6 py-3 text-[#4A6A70] border-b-2 border-transparent flex items-center gap-2 hover:text-[#ffd700] transition-colors focus:outline-none";
         tabAnalytics.className = "px-6 py-3 text-[#4A6A70] border-b-2 border-transparent flex items-center gap-2 hover:text-[#00E5F2] transition-colors focus:outline-none";
+        if (tabOptimizer) tabOptimizer.className = "px-6 py-3 text-[#4A6A70] border-b-2 border-transparent flex items-center gap-2 hover:text-emerald-400 transition-colors focus:outline-none";
         
         contentPositions.classList.add("hidden");
         if (contentPaper) contentPaper.classList.add("hidden");
         contentAI.classList.add("hidden");
         contentAnalytics.classList.add("hidden");
+        if (contentOptimizer) contentOptimizer.classList.add("hidden");
 
         if (activeTab === "positions") {
             tabPositions.className = "px-6 py-3 text-[#00A6B2] border-b-2 border-[#00A6B2] font-bold flex items-center gap-2 transition-colors focus:outline-none";
@@ -1188,6 +1327,117 @@
             tabAnalytics.className = "px-6 py-3 text-[#00E5F2] border-b-2 border-[#00E5F2] font-bold flex items-center gap-2 transition-colors focus:outline-none";
             contentAnalytics.classList.remove("hidden");
             loadAnalyticsChart();
+        } else if (activeTab === "optimizer") {
+            if (tabOptimizer) tabOptimizer.className = "px-6 py-3 text-emerald-400 border-b-2 border-emerald-400 font-bold flex items-center gap-2 transition-colors focus:outline-none";
+            if (contentOptimizer) contentOptimizer.classList.remove("hidden");
+        }
+    }
+
+    async function runBook2Optimizer() {
+        const btn = document.getElementById("runOptimizerBtn");
+        const tbody = document.getElementById("optTableBody");
+        const rawTickers = (document.getElementById("optTickers").value || "").split(",").map(s => s.trim().toUpperCase()).filter(Boolean);
+        const method = document.getElementById("optMethod").value;
+        const budget_usd = parseFloat(document.getElementById("optBudget").value) || 10000;
+        const max_weight = (parseFloat(document.getElementById("optMaxWeight").value) || 20) / 100.0;
+
+        btn.disabled = true;
+        btn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Optimizing...';
+        tbody.innerHTML = '<tr><td colspan="12" class="px-5 py-8 text-center text-[#00E5F2]">Fetching 1Y covariance + financial-sheet quality scores...</td></tr>';
+
+        try {
+            const res = await fetch("/api/v1/portfolio/optimize", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                    tickers: rawTickers.length >= 2 ? rawTickers : null,
+                    method,
+                    budget_usd,
+                    max_weight,
+                    exclude_low_quality: true,
+                    use_current_holdings: true,
+                }),
+            });
+            if (!res.ok) {
+                const err = await res.json();
+                throw new Error(err.detail || "Optimization failed");
+            }
+            const data = await res.json();
+            const m = data.portfolio_metrics || {};
+            document.getElementById("optMetricsGrid").classList.remove("hidden");
+            document.getElementById("optExpRet").innerText = `${m.expected_annual_return_pct >= 0 ? "+" : ""}${m.expected_annual_return_pct}%`;
+            document.getElementById("optAnnVol").innerText = `${m.annual_volatility_pct}%`;
+            document.getElementById("optSharpe").innerText = `${m.sharpe_ratio}`;
+            document.getElementById("optDivRatio").innerText = `${m.diversification_ratio}x`;
+            document.getElementById("optAvgCorr").innerText = `${m.avg_pairwise_correlation}`;
+            document.getElementById("optFundScore").innerText = `${m.weighted_fund_score}/100`;
+
+            const excl = data.excluded_low_quality || [];
+            document.getElementById("optExcludedNote").innerText = excl.length
+                ? `Excluded Grade-D / Cash-Burners: ${excl.map(x => `${x.ticker}(${x.grade})`).join(", ")}`
+                : "All basket tickers passed Fundamental Quality Gate";
+
+            tbody.innerHTML = (data.allocations || []).map(a => {
+                const gradeColor = a.fund_grade === "A" ? "text-emerald-400" : (a.fund_grade === "B" ? "text-cyan-300" : "text-amber-300");
+                const actBadge = a.action === "BUY"
+                    ? "bg-emerald-500/15 text-emerald-400 border-emerald-500/30"
+                    : (a.action === "TRIM" ? "bg-rose-500/15 text-rose-400 border-rose-500/30" : "bg-zinc-700/30 text-zinc-300 border-zinc-600/30");
+                return `<tr class="border-b border-[#1A2A30]/60 hover:bg-[#111C21]/70">
+                    <td class="px-4 py-2.5 font-bold text-[#E8F1F0]">${a.ticker} <span class="text-[10px] text-[#4A6A70]">$${a.price}</span></td>
+                    <td class="px-3 py-2.5 font-bold ${gradeColor}">${a.fund_grade} (${Math.round(a.fund_score)})</td>
+                    <td class="px-3 py-2.5 font-bold text-[#00E5F2]">${a.target_weight_pct.toFixed(1)}%</td>
+                    <td class="px-3 py-2.5 text-[#8BA4A8]">${a.risk_contribution_pct.toFixed(1)}%</td>
+                    <td class="px-3 py-2.5">$${a.target_usd.toLocaleString()}</td>
+                    <td class="px-3 py-2.5 ${a.delta_usd >= 0 ? "text-emerald-400" : "text-rose-400"}">${a.delta_usd >= 0 ? "+" : ""}$${a.delta_usd.toLocaleString()}</td>
+                    <td class="px-3 py-2.5"><span class="px-1.5 py-0.5 rounded border text-[10px] font-bold ${actBadge}">${a.action}</span></td>
+                    <td class="px-3 py-2.5">${a.fcf_yield_pct != null ? a.fcf_yield_pct + "%" : "--"}</td>
+                    <td class="px-3 py-2.5">${a.operating_margin_pct != null ? a.operating_margin_pct + "%" : "--"}</td>
+                    <td class="px-3 py-2.5">${a.debt_to_equity_x != null ? a.debt_to_equity_x + "x" : "--"}</td>
+                    <td class="px-3 py-2.5 ${a.news_sentiment >= 0 ? "text-emerald-300" : "text-rose-300"}">${a.news_sentiment >= 0 ? "+" : ""}${a.news_sentiment.toFixed(2)}</td>
+                    <td class="px-3 py-2.5"><button onclick="inspectFinancialSheets('${a.ticker}')" class="px-2 py-0.5 rounded bg-[#00A6B2]/15 text-[#00E5F2] border border-[#00A6B2]/30 hover:bg-[#00A6B2]/30 text-[10px]">Sheets</button></td>
+                </tr>`;
+            }).join("");
+        } catch (err) {
+            tbody.innerHTML = `<tr><td colspan="12" class="px-5 py-6 text-center text-rose-400">${err.message}</td></tr>`;
+        } finally {
+            btn.disabled = false;
+            btn.innerHTML = '<i class="fas fa-calculator"></i> Run Optimization';
+        }
+    }
+
+    async function inspectFinancialSheets(ticker) {
+        const card = document.getElementById("financialSheetsCard");
+        const tbody = document.getElementById("fsTableBody");
+        card.classList.remove("hidden");
+        document.getElementById("fsTitle").innerText = `Financial Sheets & Cash Flow — ${ticker}`;
+        document.getElementById("fsSubtitle").innerText = "Loading multi-year Income Statement, Cash Flow Statement & Balance Sheet...";
+        tbody.innerHTML = '<tr><td colspan="10" class="px-4 py-6 text-center text-[#00E5F2]">Loading...</td></tr>';
+
+        try {
+            const res = await fetch(`/api/v1/portfolio/financial-sheets/${encodeURIComponent(ticker)}`);
+            if (!res.ok) throw new Error("Could not load financial statements");
+            const data = await res.json();
+            const q = data.quality || {};
+            document.getElementById("fsSubtitle").innerText = `${q.summary || ""} • Source: ${data.data_source || "yfinance"}`;
+            const rows = data.annual_history || [];
+            if (!rows.length) {
+                tbody.innerHTML = '<tr><td colspan="10" class="px-4 py-6 text-center text-[#4A6A70]">No multi-year corporate statement rows (ETF or unavailable).</td></tr>';
+                return;
+            }
+            tbody.innerHTML = rows.map(r => `<tr class="border-b border-[#1A2A30]/60">
+                <td class="px-3 py-2 font-bold text-[#00E5F2]">${r.year}</td>
+                <td class="px-3 py-2">${r.revenue_b != null ? "$" + r.revenue_b + "B" : "--"}</td>
+                <td class="px-3 py-2">${r.operating_margin_pct != null ? r.operating_margin_pct + "%" : "--"}</td>
+                <td class="px-3 py-2">${r.net_income_b != null ? "$" + r.net_income_b + "B" : "--"}</td>
+                <td class="px-3 py-2">${r.operating_cash_flow_b != null ? "$" + r.operating_cash_flow_b + "B" : "--"}</td>
+                <td class="px-3 py-2 font-bold ${(r.free_cash_flow_b || 0) >= 0 ? "text-emerald-400" : "text-rose-400"}">${r.free_cash_flow_b != null ? "$" + r.free_cash_flow_b + "B" : "--"}</td>
+                <td class="px-3 py-2">${r.fcf_margin_pct != null ? r.fcf_margin_pct + "%" : "--"}</td>
+                <td class="px-3 py-2">${r.cash_conversion_x != null ? r.cash_conversion_x + "x" : "--"}</td>
+                <td class="px-3 py-2">${r.net_debt_b != null ? "$" + r.net_debt_b + "B" : "--"}</td>
+                <td class="px-3 py-2">${r.current_ratio_x != null ? r.current_ratio_x + "x" : "--"}</td>
+            </tr>`).join("");
+        } catch (err) {
+            tbody.innerHTML = `<tr><td colspan="10" class="px-4 py-6 text-center text-rose-400">${err.message}</td></tr>`;
         }
     }
 
@@ -2062,7 +2312,6 @@
     }
 
     // --- ALERT PAPER TRADER FUNCTIONS (METATRADER 5 DIRECT) ---
-    async 
     // --- Strategy Orchestrator & Dropdown Manager ---
     async function loadStrategyOrchestrator() {
         try {
@@ -2200,7 +2449,7 @@
         }
     }
 
-    function loadPaperSummary() {
+    async function loadPaperSummary() {
         loadStrategyOrchestrator();
         try {
             const res = await fetch("/api/v1/paper-trading/summary");

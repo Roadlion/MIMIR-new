@@ -13,7 +13,8 @@ def send_chat_completion(
     response_format: Optional[Dict] = None,
     tools: Optional[List[Dict]] = None,
     return_full_message: bool = False,
-    timeout: int = 60
+    timeout: int = 60,
+    model: Optional[str] = None
 ) -> str:
     """
     Unified LLM router that sends chat completion requests to DeepSeek,
@@ -28,7 +29,7 @@ def send_chat_completion(
             "name": "DeepSeek",
             "api_key": settings.deepseek_api_key,
             "base_url": settings.deepseek_base_url,
-            "model": settings.deepseek_model,
+            "model": model or settings.deepseek_model,
             "headers": {
                 "Authorization": f"Bearer {settings.deepseek_api_key}",
                 "Content-Type": "application/json"
