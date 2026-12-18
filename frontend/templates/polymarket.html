@@ -16,7 +16,7 @@
                 </span>
             </div>
             <p class="text-xs md:text-sm text-[#4A6A70] font-mono mt-1">
-                Edge 3: Crypto CLOB Overpricing Fade (Buy NO) &bull; Edge 4: US Equity Bearish War Rig Veto &amp; 5D Short (Active NYSE Days Only)
+                Edge 3: Crypto CLOB Buy-NO &bull; Edge 4: US Equity Veto &amp; 5D Short &bull; Path B: Macro/Futures/Crypto &rarr; MT5 Bridge
             </p>
         </div>
 
@@ -82,6 +82,9 @@
         </button>
         <button id="tab-btn-edge4" onclick="switchPolyTab('edge4')" class="poly-tab-btn px-4 py-2 text-xs font-mono font-bold rounded-t border border-[#1A2A30] bg-[#0A161C] text-[#8BA4A8] hover:text-[#E8F1F0]">
             <i class="fas fa-shield-alt mr-1.5"></i>Edge 4: US Equity Veto &amp; Short
+        </button>
+        <button id="tab-btn-cross" onclick="switchPolyTab('cross')" class="poly-tab-btn px-4 py-2 text-xs font-mono font-bold rounded-t border border-[#1A2A30] bg-[#0A161C] text-[#8BA4A8] hover:text-[#E8F1F0]">
+            <i class="fas fa-exchange-alt mr-1.5 text-emerald-400"></i>Path B: MT5 Cross-Market
         </button>
         <button id="tab-btn-paper" onclick="switchPolyTab('paper')" class="poly-tab-btn px-4 py-2 text-xs font-mono font-bold rounded-t border border-[#1A2A30] bg-[#0A161C] text-[#8BA4A8] hover:text-[#E8F1F0]">
             <i class="fas fa-clipboard-list mr-1.5"></i>Paper Ledger
@@ -267,6 +270,105 @@
             </div>
         </div>
     </div>
+
+    <!-- PANEL 4: PATH B (MT5 CROSS-MARKET EXECUTION BRIDGE) -->
+    <div id="panel-cross" class="hidden space-y-5">
+        <!-- Macro & FOMC Pulse Strip -->
+        <div class="grid grid-cols-1 md:grid-cols-4 gap-3">
+            <div class="bg-[#0A161C] border border-[#1A2A30] rounded-lg p-3.5">
+                <div class="text-[10px] font-mono text-[#4A6A70] uppercase">FOMC Expected Move</div>
+                <div class="flex items-baseline gap-2 mt-1">
+                    <span id="cm-fomc-bps" class="text-xl font-bold font-mono text-white">--</span>
+                    <span id="cm-fomc-delta" class="text-xs font-mono text-[#8BA4A8]">24h: --</span>
+                </div>
+                <div id="cm-fomc-date" class="text-[10px] font-mono text-[#4A6A70] mt-1">Next meeting: --</div>
+            </div>
+            <div class="bg-[#0A161C] border border-[#1A2A30] rounded-lg p-3.5">
+                <div class="text-[10px] font-mono text-[#4A6A70] uppercase">FOMC Odds (Hike / Hold / Cut)</div>
+                <div id="cm-fomc-probs" class="text-sm font-bold font-mono text-[#00A6B2] mt-1.5">-- / -- / --</div>
+                <div id="cm-fomc-vol" class="text-[10px] font-mono text-[#4A6A70] mt-1">Vol: --</div>
+            </div>
+            <div class="bg-[#0A161C] border border-[#1A2A30] rounded-lg p-3.5">
+                <div class="text-[10px] font-mono text-[#4A6A70] uppercase">US Recession Odds</div>
+                <div id="cm-recession-prob" class="text-xl font-bold font-mono text-amber-300 mt-1">--</div>
+                <div id="cm-recession-q" class="text-[10px] font-mono text-[#4A6A70] mt-1 truncate">--</div>
+            </div>
+            <div class="bg-[#0A161C] border border-[#1A2A30] rounded-lg p-3.5">
+                <div class="text-[10px] font-mono text-[#4A6A70] uppercase">Macro Regime &amp; Bias</div>
+                <div id="cm-macro-regime" class="text-sm font-bold font-mono text-emerald-400 mt-1">--</div>
+                <div id="cm-macro-bias" class="text-[10px] font-mono text-[#8BA4A8] mt-1">Gold: -- | US500: --</div>
+            </div>
+        </div>
+
+        <!-- Execution Risk Controls -->
+        <div class="bg-[#0A161C] border border-[#1A2A30] rounded-lg px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+            <div class="flex flex-wrap items-center gap-3 font-mono text-xs">
+                <span class="text-[#00A6B2] font-bold"><i class="fas fa-sliders-h mr-1"></i>MT5 Bridge Controls:</span>
+                <label class="flex items-center gap-1.5 text-[#8BA4A8]">
+                    Risk/Trade ($):
+                    <input id="cm-risk-usd" type="number" value="25" min="5" max="1000" step="5" class="w-20 bg-[#060D11] border border-[#1A2A30] rounded px-2 py-1 text-white text-xs font-mono">
+                </label>
+                <span id="cm-mt5-status" class="px-2 py-0.5 rounded bg-[#111C21] border border-[#1A2A30] text-[10px] text-[#8BA4A8]">MT5: checking...</span>
+            </div>
+            <div class="text-[11px] font-mono text-[#4A6A70]">
+                Magic <span class="text-[#00A6B2]">202620</span> &bull; Prefix <span class="text-[#00A6B2]">PM_</span> &bull; Always Dry-Run preview before Live order
+            </div>
+        </div>
+
+        <!-- Cross-Market Universe Table (Equities + Futures + Crypto) -->
+        <div class="bg-[#0A161C] border border-[#1A2A30] rounded-lg overflow-hidden">
+            <div class="px-4 py-3 border-b border-[#1A2A30] flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                <div>
+                    <h2 class="text-sm font-mono font-bold text-[#E8F1F0]">POLYMARKET &rarr; MT5 CROSS-MARKET SIGNALS</h2>
+                    <p id="cm-macro-summary" class="text-[11px] font-mono text-[#4A6A70]">Loading cross-market strike ladders (Equities, Futures Gold/SPX, Crypto)...</p>
+                </div>
+                <span id="cm-signal-count" class="text-[11px] font-mono text-emerald-400">-- actionable</span>
+            </div>
+            <div class="overflow-x-auto">
+                <table class="w-full text-left font-mono text-xs">
+                    <thead class="bg-[#060D11] text-[#4A6A70] uppercase text-[10px] border-b border-[#1A2A30]">
+                        <tr>
+                            <th class="px-3 py-2.5">Class / MT5</th>
+                            <th class="px-3 py-2.5 text-right">Spot</th>
+                            <th class="px-3 py-2.5 text-right">Poly Vol (Mkts)</th>
+                            <th class="px-3 py-2.5 text-right">Bull Skew</th>
+                            <th class="px-3 py-2.5 text-center">Signal / Tier</th>
+                            <th class="px-3 py-2.5 text-right">SL / TP</th>
+                            <th class="px-3 py-2.5 text-center">MT5 Action</th>
+                        </tr>
+                    </thead>
+                    <tbody id="cm-universe-body" class="divide-y divide-[#142228]">
+                        <tr><td colspan="7" class="px-4 py-8 text-center text-[#4A6A70]"><i class="fas fa-spinner fa-spin mr-2"></i>Scanning Polymarket Macro, Futures, Equities &amp; Crypto...</td></tr>
+                    </tbody>
+                </table>
+            </div>
+        </div>
+
+        <!-- Open Polymarket MT5 Positions -->
+        <div class="bg-[#0A161C] border border-[#1A2A30] rounded-lg overflow-hidden">
+            <div class="px-4 py-3 border-b border-[#1A2A30] flex items-center justify-between">
+                <h2 class="text-xs font-mono font-bold text-[#00A6B2] uppercase">Open Polymarket-Originated MT5 Positions (Magic 202620)</h2>
+                <span id="cm-open-pos-count" class="text-[11px] font-mono text-[#4A6A70]">0 open</span>
+            </div>
+            <div class="overflow-x-auto">
+                <table class="w-full text-left font-mono text-xs">
+                    <thead class="bg-[#060D11] text-[#4A6A70] uppercase text-[10px] border-b border-[#1A2A30]">
+                        <tr>
+                            <th class="px-3 py-2">Ticket / Symbol</th>
+                            <th class="px-3 py-2">Side / Lots</th>
+                            <th class="px-3 py-2 text-right">Open / Current</th>
+                            <th class="px-3 py-2 text-right">SL / TP</th>
+                            <th class="px-3 py-2 text-right">Floating PnL</th>
+                            <th class="px-3 py-2">Comment</th>
+                        </tr>
+                    </thead>
+                    <tbody id="cm-positions-body" class="divide-y divide-[#142228]">
+                        <tr><td colspan="6" class="px-4 py-5 text-center text-[#4A6A70]">No open Polymarket MT5 positions.</td></tr>
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
 </div>
 
 <script>
@@ -280,7 +382,7 @@ function showToast(msg, isError = false) {
 }
 
 function switchPolyTab(tab) {
-    ['edge3', 'edge4', 'paper'].forEach(t => {
+    ['edge3', 'edge4', 'cross', 'paper'].forEach(t => {
         const panel = document.getElementById(`panel-${t}`);
         const btn = document.getElementById(`tab-btn-${t}`);
         if (t === tab) {
@@ -524,20 +626,153 @@ async function loadPolymarketData(force = false) {
     btn.disabled = true;
     icon.classList.add('fa-spin');
     try {
-        const [r3, r4, rp] = await Promise.all([
+        const [r3, r4, rp, rcm, rpos] = await Promise.all([
             fetch(`/api/v1/polymarket/edge3?force_refresh=${force}`),
             fetch(`/api/v1/polymarket/edge4?force_refresh=${force}`),
             fetch('/api/v1/polymarket/paper'),
+            fetch(`/api/v1/polymarket/cross-market?force_refresh=${force}`),
+            fetch('/api/v1/polymarket/mt5/positions'),
         ]);
         if (r3.ok) renderEdge3(await r3.json());
         if (r4.ok) renderEdge4(await r4.json());
         if (rp.ok) renderPaperLedger(await rp.json());
+        if (rcm.ok) renderCrossMarket(await rcm.json());
+        if (rpos.ok) renderCrossPositions(await rpos.json());
         document.getElementById('poly-last-scan').textContent = `Scanned ${new Date().toLocaleTimeString()}`;
     } catch (err) {
         showToast(`Polymarket live scan error: ${err.message}`, true);
     } finally {
         btn.disabled = false;
         icon.classList.remove('fa-spin');
+    }
+}
+
+function renderCrossMarket(data) {
+    const mp = data.macro_pulse || {};
+    const fomc = mp.fomc || {};
+    const expBps = Number(fomc.expected_bps || 0);
+    const deltaBps = Number(fomc.delta_24h_bps || 0);
+    document.getElementById('cm-fomc-bps').textContent = `${expBps >= 0 ? '+' : ''}${expBps.toFixed(1)} bps`;
+    const dEl = document.getElementById('cm-fomc-delta');
+    dEl.textContent = `24h: ${deltaBps >= 0 ? '+' : ''}${deltaBps.toFixed(1)} bps`;
+    dEl.className = deltaBps >= 3 ? 'text-xs font-mono text-rose-400 font-bold' : (deltaBps <= -3 ? 'text-xs font-mono text-emerald-400 font-bold' : 'text-xs font-mono text-[#8BA4A8]');
+    document.getElementById('cm-fomc-date').textContent = `Next FOMC: ${mp.fomc_meeting_date || 'N/A'}`;
+    document.getElementById('cm-fomc-probs').textContent =
+        `${((fomc.hawkish_prob || 0) * 100).toFixed(0)}% / ${((fomc.hold_prob || 0) * 100).toFixed(0)}% / ${((fomc.dovish_prob || 0) * 100).toFixed(0)}%`;
+    document.getElementById('cm-fomc-vol').textContent = `FOMC Vol: ${fmtUsd(fomc.total_volume)}`;
+
+    const rec = mp.recession;
+    document.getElementById('cm-recession-prob').textContent = rec ? `${(rec.yes_prob * 100).toFixed(1)}%` : '--';
+    document.getElementById('cm-recession-q').textContent = rec ? rec.question : 'No active recession contract';
+    document.getElementById('cm-macro-regime').textContent = mp.macro_regime || 'NEUTRAL';
+    document.getElementById('cm-macro-bias').textContent = `Gold: ${mp.gold_bias || 'NEUTRAL'} | US500: ${mp.spx_bias || 'NEUTRAL'}`;
+    document.getElementById('cm-macro-summary').textContent = mp.summary || 'Live Polymarket cross-market monitor.';
+    document.getElementById('cm-signal-count').textContent = `${data.actionable_count || 0} actionable signal(s)`;
+
+    const uni = data.universe || {};
+    const rows = [
+        ...(uni.futures || []),
+        ...(uni.crypto || []),
+        ...(uni.us_equities || []),
+    ];
+    const body = document.getElementById('cm-universe-body');
+    if (rows.length === 0) {
+        body.innerHTML = '<tr><td colspan="7" class="px-4 py-8 text-center text-[#4A6A70]">No cross-market ladders available.</td></tr>';
+        return;
+    }
+
+    body.innerHTML = rows.map(r => {
+        const dis = Number(r.weighted_bull_disloc_pct || 0);
+        const disCls = dis <= -8 ? 'text-rose-400 font-bold' : (dis >= 8 ? 'text-emerald-400 font-bold' : 'text-[#D6E5E3]');
+        let sigBadge = '<span class="px-2 py-0.5 rounded bg-[#111C21] text-[#8BA4A8] border border-[#1A2A30] text-[10px]">WATCH</span>';
+        if (r.direction === 'SELL') {
+            sigBadge = `<span class="px-2 py-0.5 rounded bg-rose-500/20 text-rose-300 border border-rose-500/40 text-[10px] font-bold">SELL &bull; ${r.validation_tier}</span>`;
+        } else if (r.direction === 'BUY') {
+            sigBadge = `<span class="px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 text-[10px] font-bold">BUY &bull; ${r.validation_tier}</span>`;
+        }
+
+        const canExec = r.direction === 'BUY' || r.direction === 'SELL';
+        const btnHtml = canExec
+            ? `<div class="flex items-center justify-center gap-1.5">
+                <button onclick="executeCrossMT5('${r.mt5_symbol}','${r.direction}',${r.sl_pct},${r.tp_pct},'${r.validation_tier}',${r.hold_days},true)" class="px-2 py-1 rounded bg-[#111C21] hover:bg-[#1A2A30] border border-[#00A6B2]/40 text-[#00A6B2] text-[10px] font-bold">Dry-Run</button>
+                <button onclick="executeCrossMT5('${r.mt5_symbol}','${r.direction}',${r.sl_pct},${r.tp_pct},'${r.validation_tier}',${r.hold_days},false)" class="px-2 py-1 rounded bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/50 text-amber-300 text-[10px] font-bold">MT5 Live</button>
+               </div>`
+            : '<span class="text-[#4A6A70] text-[10px]">—</span>';
+
+        return `
+        <tr class="hover:bg-[#111C21]" title="${r.rationale || ''}">
+            <td class="px-3 py-2.5">
+                <div class="font-bold text-white">${r.mt5_symbol} <span class="text-[10px] text-[#00A6B2] ml-1">${r.asset}</span></div>
+                <div class="text-[10px] text-[#4A6A70]">${r.asset_class} &bull; ${r.hold_days}d hold</div>
+            </td>
+            <td class="px-3 py-2.5 text-right text-white font-bold">$${Number(r.spot).toLocaleString(undefined, {maximumFractionDigits: 2})}</td>
+            <td class="px-3 py-2.5 text-right text-[#8BA4A8]">${fmtUsd(r.total_poly_volume)} (${r.n_markets})</td>
+            <td class="px-3 py-2.5 text-right ${disCls}">${dis >= 0 ? '+' : ''}${dis.toFixed(1)}%</td>
+            <td class="px-3 py-2.5 text-center">${sigBadge}</td>
+            <td class="px-3 py-2.5 text-right text-[#8BA4A8]">${r.sl_pct}% / ${r.tp_pct}%</td>
+            <td class="px-3 py-2.5 text-center">${btnHtml}</td>
+        </tr>`;
+    }).join('');
+}
+
+function renderCrossPositions(data) {
+    const stEl = document.getElementById('cm-mt5-status');
+    const conn = data.mt5_connected;
+    const live = data.live_trading_enabled;
+    stEl.textContent = `MT5: ${conn ? 'CONNECTED' : 'OFFLINE'} | LIVE: ${live ? 'ON' : 'OFF'}`;
+    stEl.className = conn && live
+        ? 'px-2 py-0.5 rounded bg-emerald-500/15 border border-emerald-500/40 text-[10px] text-emerald-300 font-bold'
+        : 'px-2 py-0.5 rounded bg-[#111C21] border border-[#1A2A30] text-[10px] text-[#8BA4A8]';
+
+    const pos = data.open_positions || [];
+    document.getElementById('cm-open-pos-count').textContent = `${pos.length} open`;
+    const body = document.getElementById('cm-positions-body');
+    if (pos.length === 0) {
+        body.innerHTML = '<tr><td colspan="6" class="px-4 py-5 text-center text-[#4A6A70]">No open Polymarket MT5 positions.</td></tr>';
+        return;
+    }
+    body.innerHTML = pos.map(p => {
+        const pnl = Number(p.profit || 0);
+        const pnlCls = pnl >= 0 ? 'text-emerald-400 font-bold' : 'text-rose-400 font-bold';
+        return `
+        <tr class="hover:bg-[#111C21]">
+            <td class="px-3 py-2 font-bold text-white">#${p.ticket} <span class="text-[#00A6B2] ml-1">${p.symbol}</span></td>
+            <td class="px-3 py-2 text-[#D6E5E3]">${p.type} &bull; ${p.volume}</td>
+            <td class="px-3 py-2 text-right text-[#8BA4A8]">${p.price_open} &rarr; ${p.price_current}</td>
+            <td class="px-3 py-2 text-right text-[#8BA4A8]">${p.sl} / ${p.tp}</td>
+            <td class="px-3 py-2 text-right ${pnlCls}">${pnl >= 0 ? '+' : ''}$${pnl.toFixed(2)}</td>
+            <td class="px-3 py-2 text-[#4A6A70] text-[10px]">${p.comment || ''}</td>
+        </tr>`;
+    }).join('');
+}
+
+async function executeCrossMT5(mt5Symbol, action, slPct, tpPct, tier, holdDays, dryRun) {
+    const riskUsd = Number(document.getElementById('cm-risk-usd')?.value || 25);
+    if (!dryRun) {
+        const ok = confirm(`Send LIVE MT5 order?\n\n${action} ${mt5Symbol}\nSL: ${slPct}% | TP: ${tpPct}%\nTarget Risk: $${riskUsd}\nTier: ${tier}`);
+        if (!ok) return;
+    }
+    try {
+        const res = await fetch('/api/v1/polymarket/mt5/execute', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                mt5_symbol: mt5Symbol,
+                action,
+                sl_pct: slPct,
+                tp_pct: tpPct,
+                risk_usd: riskUsd,
+                dry_run: dryRun,
+                source_edge: tier,
+                hold_days: holdDays,
+            }),
+        });
+        const d = await res.json();
+        showToast(d.message || JSON.stringify(d), !d.success);
+        const rpos = await fetch('/api/v1/polymarket/mt5/positions');
+        if (rpos.ok) renderCrossPositions(await rpos.json());
+    } catch (err) {
+        showToast(`MT5 bridge error: ${err.message}`, true);
     }
 }
 

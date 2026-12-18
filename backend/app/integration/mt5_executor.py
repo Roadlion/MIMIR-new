@@ -139,6 +139,12 @@ def resolve_broker_symbol(symbol: str) -> Optional[str]:
     ]
     if clean_symbol == "BTCUSD":
         candidates.extend(["BTCUSD", "BTC", "BTC/USD"])
+    elif clean_symbol == "ETHUSD":
+        candidates.extend(["ETHUSD", "ETH", "ETH/USD"])
+    elif clean_symbol == "SOLUSD":
+        candidates.extend(["SOLUSD", "SOL", "SOL/USD"])
+    elif clean_symbol in ("US500", "SPX", "SPX500"):
+        candidates.extend(["US500", "US500.cash", "SPX500", "S&P500", "SP500"])
     elif "XAU" in clean_symbol or "GOLD" in clean_symbol:
         candidates.extend(["XAUUSD", "XAUUSD.a", "XAUUSDm", "XAUUSD+", "XAUUSD_SB", "GOLD", "GOLD.a", "GOLDm"])
 
@@ -247,6 +253,8 @@ def get_mt5_positions(symbol: Optional[str] = None, cache_ttl: float = 1.5) -> L
                 strat_id, strat_label, serial_prefix = "news_sentiment_momentum", "News Sentiment Momentum [NS]", "NS"
             elif magic == 202613 or comment.startswith("OU_") or "mean_reversion" in c_low:
                 strat_id, strat_label, serial_prefix = "ou_mean_reversion", "OU Mean Reversion [OU]", "OU"
+            elif magic == 202620 or comment.startswith("PM_") or "polymarket" in c_low:
+                strat_id, strat_label, serial_prefix = "polymarket_cross_market", "Polymarket Cross-Market [PM]", "PM"
             elif magic == 202615 or comment.startswith(("RT_", "RM_")) or "rsi_" in c_low:
                 strat_id, strat_label, serial_prefix = "rsi_trend_news", "RSI Trend & News [RT]", "RT"
             elif magic == 202614 or comment.startswith("VE_") or "volume_exhaust" in c_low:

@@ -235,9 +235,9 @@ def parse_price_target(question: str) -> Tuple[Optional[str], Optional[float]]:
     if strike <= 0:
         return None, None
 
-    if any(p in ql for p in ("dip to", "drop to", "fall to", "hit (low)", "low of")):
+    if any(p in ql for p in ("dip to", "drop to", "fall to", "(low)", "low of")):
         return "TOUCH_DOWN", strike
-    if any(p in ql for p in ("reach ", "hit (high)", "hit $", "touch $", "high of")):
+    if any(p in ql for p in ("reach ", "(high)", "hit $", "touch $", "high of")):
         return "TOUCH_UP", strike
     if any(p in ql for p in ("above ", "greater than", "more than", "over $", "at least $", "finish above", "close above")):
         return "ABOVE", strike
@@ -379,9 +379,9 @@ def fetch_underlying_stats(yf_ticker: str, force_refresh: bool = False) -> Optio
         if not np.isfinite(atr_14) or atr_14 <= 0:
             atr_14 = spot * 0.03
 
-        # Next earnings date for US equities (optional, non-fatal)
+        # Next earnings date for US equities only (skip crypto, futures =F, and indices ^)
         next_earnings_date: Optional[date] = None
-        if not yf_ticker.endswith("-USD"):
+        if not yf_ticker.endswith("-USD") and "=" not in yf_ticker and not yf_ticker.startswith("^"):
             try:
                 cal = tk_obj.calendar
                 if cal is not None:
@@ -544,6 +544,7 @@ def discover_active_price_markets(
                         "age_days": age_days,
                         "volume": round(vol, 2),
                         "yes_token": str(tids[0]),
+                        "no_token": str(tids[1]) if len(tids) > 1 else "",
                         "slug": m.get("slug") or "",
                         "question": question,
                     }
