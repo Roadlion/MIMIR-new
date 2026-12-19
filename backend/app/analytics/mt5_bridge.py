@@ -318,14 +318,17 @@ def send_market_order(
                 "retcode": 10021
             }
 
-        # Microstructure Spread Gate: Reject executions when broker ask-bid spread > 0.05% (5 bps)
+        # Tiered Microstructure Spread Gate:
+        # 5 bps for mega-caps (>= $100), 10 bps for mid/large-caps ($25-$100), 15 bps for $5-$25 setups
         try:
             from backend.app.services.risk_manager import check_microstructure_spread
-            spread_ok, spread_pct = check_microstructure_spread(ticker, tick.ask, tick.bid, max_spread_pct=0.05)
+            mid_px = (float(tick.ask) + float(tick.bid)) / 2.0
+            tier_max_spread = 0.05 if mid_px >= 100.0 else (0.10 if mid_px >= 25.0 else 0.15)
+            spread_ok, spread_pct = check_microstructure_spread(ticker, tick.ask, tick.bid, max_spread_pct=tier_max_spread)
             if not spread_ok:
                 return {
                     "success": False,
-                    "message": f"Order rejected: Bid-ask spread for {ticker} ({spread_pct:.3f}%) exceeds institutional threshold (0.050%).",
+                    "message": f"Order rejected: Bid-ask spread for {ticker} ({spread_pct:.3f}%) exceeds tiered threshold ({tier_max_spread:.3f}%).",
                     "retcode": 10015
                 }
         except Exception:

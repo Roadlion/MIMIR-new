@@ -515,6 +515,26 @@ def process_article_batch(batch_articles: List[tuple]) -> int:
                 WHERE id = %s
             """, (aid,))
 
+            # Tag article with Catalyst Archetype & Source Tier inside safe SAVEPOINT
+            try:
+                from backend.app.analytics.ultimatrix.news_event_study import classify_article
+                ev_type, src_tier = classify_article(title, summary or "")
+                llm_ev = res.get("event_type")
+                if llm_ev and isinstance(llm_ev, str) and llm_ev.strip():
+                    ev_type = llm_ev.strip().upper()[:40]
+                cur.execute("SAVEPOINT sp_news_tag")
+                cur.execute(f"""
+                    UPDATE {settings.mimir_schema}.mimir_raw_articles
+                    SET event_type = %s, source_tier = %s
+                    WHERE id = %s
+                """, (ev_type, src_tier, aid))
+                cur.execute("RELEASE SAVEPOINT sp_news_tag")
+            except Exception:
+                try:
+                    cur.execute("ROLLBACK TO SAVEPOINT sp_news_tag")
+                except Exception:
+                    pass
+
         conn.commit()
         return total_impacts_inserted
 

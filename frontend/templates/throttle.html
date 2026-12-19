@@ -82,15 +82,22 @@
             <h1 class="text-2xl md:text-3xl font-black tracking-tight text-[#D6E5E3] mt-2">
                 MIMIR THRUST THROTTLE
             </h1>
+            <p class="text-[11px] font-bold uppercase tracking-widest text-[#00E5F2] mt-0.5">Account Risk &amp; Sector Heat</p>
             <p class="text-xs text-[#8BA4A8] mt-1">
-                Drag the thrust lever, click a detent, or use <span class="text-[#00E5F2]">&uarr;/&darr;</span> keys. Notch <span class="text-[#FF5252] font-bold">11</span> engages full Overdrive.
+                Drag the thrust lever, click a detent, or use <span class="text-[#00E5F2]">&uarr;/&darr;</span> keys. Signal quality stays locked (&ge; 0.78); Thrust scales capital &amp; sector capacity.
             </p>
         </div>
 
         <div class="flex flex-wrap items-center gap-2.5">
+            <a href="/alphas" class="px-3 py-2 rounded-lg border border-[#1A2A30] bg-[#081115] hover:border-[#00A6B2] text-xs text-[#D6E5E3] transition flex items-center gap-2">
+                <i class="fas fa-dna text-[#00E5F2]"></i> Ultimatrix Factory
+            </a>
             <a href="/alerts" class="px-3 py-2 rounded-lg border border-[#1A2A30] bg-[#081115] hover:border-[#00A6B2] text-xs text-[#D6E5E3] transition flex items-center gap-2">
                 <i class="fas fa-bell text-[#00E5F2]"></i> Trade Alerts
             </a>
+            <button id="toggleUltimatrixBtn" type="button" class="px-3 py-2 rounded-lg border border-[#1A2A30] bg-[#081115] text-xs font-bold transition flex items-center gap-2" title="Gaming Safe: Toggle Ultimatrix overnight optimizer ON/OFF">
+                <i class="fas fa-dna"></i> <span id="toggleUltimatrixText">ULTIMATRIX: --</span>
+            </button>
             <button id="toggleAutoExecBtn" type="button" class="px-3 py-2 rounded-lg border border-[#1A2A30] bg-[#081115] text-xs font-bold transition flex items-center gap-2">
                 <i class="fas fa-power-off"></i> <span id="toggleAutoExecText">REACTOR: --</span>
             </button>
@@ -183,20 +190,20 @@
 
                 <div class="grid grid-cols-2 gap-3 text-xs">
                     <div class="bg-[#060D11] border border-[#1A2A30] rounded-xl p-3">
-                        <div class="text-[10px] text-[#8BA4A8]">MIN CONVICTION</div>
-                        <div id="telConviction" class="text-lg font-bold text-[#00E5F2] mt-0.5">0.85</div>
+                        <div class="text-[10px] text-[#8BA4A8]">ALPHA FLOOR (LOCKED &ge; 0.78)</div>
+                        <div id="telConviction" class="text-lg font-bold text-[#00E5F2] mt-0.5">0.78</div>
                     </div>
                     <div class="bg-[#060D11] border border-[#1A2A30] rounded-xl p-3">
                         <div class="text-[10px] text-[#8BA4A8]">MAX OPEN POSITIONS</div>
-                        <div id="telMaxPos" class="text-lg font-bold text-[#D6E5E3] mt-0.5">15</div>
+                        <div id="telMaxPos" class="text-lg font-bold text-[#D6E5E3] mt-0.5">12</div>
                     </div>
                     <div class="bg-[#060D11] border border-[#1A2A30] rounded-xl p-3">
                         <div class="text-[10px] text-[#8BA4A8]">SECTOR CAP (COUNT / NAV)</div>
-                        <div id="telSector" class="text-lg font-bold text-[#D6E5E3] mt-0.5">2 / 20%</div>
+                        <div id="telSector" class="text-lg font-bold text-[#D6E5E3] mt-0.5">3 / 24%</div>
                     </div>
                     <div class="bg-[#060D11] border border-[#1A2A30] rounded-xl p-3">
-                        <div class="text-[10px] text-[#8BA4A8]">SPY 50-SMA GATE</div>
-                        <div id="telMacro" class="text-lg font-bold text-[#FF9100] mt-0.5">CAUTIOUS</div>
+                        <div class="text-[10px] text-[#8BA4A8]">SPY GATE / DAILY BREAKER</div>
+                        <div id="telMacro" class="text-lg font-bold text-[#FF9100] mt-0.5">CAUTIOUS (-1.75%)</div>
                     </div>
                 </div>
 
@@ -205,8 +212,8 @@
                         <i class="fas fa-triangle-exclamation"></i> Overdrive 11 Engaged
                     </div>
                     <p class="mt-1 text-[#D6E5E3]">
-                        Macro SPY 50-SMA gate is bypassed and conviction floor drops to 0.60 at 3.00% risk/trade.
-                        Hull armor (1.5% daily drawdown circuit breaker &amp; ADV liquidity cap) remains active.
+                        Macro SPY 50-SMA gate is bypassed with up to 6 positions / 45% sector allocation at 1.50% risk/trade.
+                        Signal quality remains enforced (&ge; 0.78 conviction) and daily circuit breaker scales to -3.25%.
                     </p>
                 </div>
 
@@ -221,17 +228,17 @@
 
 <script>
 const THROTTLE_MAP = {
-    1:  { name: "DOCKED IDLE",      appetite: "CONSERVATIVE", risk: 0.25, conv: 0.95, maxPos: 4,  secCnt: 1, secPct: 10, macro: "STRICT",   color: "#00E676" },
-    2:  { name: "LOW ORBIT",        appetite: "CONSERVATIVE", risk: 0.40, conv: 0.92, maxPos: 6,  secCnt: 1, secPct: 12, macro: "STRICT",   color: "#00E676" },
-    3:  { name: "CONSERVATIVE",     appetite: "CONSERVATIVE", risk: 0.50, conv: 0.90, maxPos: 8,  secCnt: 2, secPct: 15, macro: "STRICT",   color: "#00E676" },
-    4:  { name: "GUARDED CRUISE",   appetite: "CONSERVATIVE", risk: 0.75, conv: 0.88, maxPos: 12, secCnt: 2, secPct: 18, macro: "STRICT",   color: "#00E5F2" },
-    5:  { name: "BALANCED CRUISE",  appetite: "BALANCED",     risk: 1.00, conv: 0.85, maxPos: 15, secCnt: 2, secPct: 20, macro: "CAUTIOUS", color: "#00E5F2" },
-    6:  { name: "ENGAGED",          appetite: "BALANCED",     risk: 1.25, conv: 0.82, maxPos: 16, secCnt: 3, secPct: 22, macro: "CAUTIOUS", color: "#00E5F2" },
-    7:  { name: "BRISK THRUST",     appetite: "BALANCED",     risk: 1.50, conv: 0.78, maxPos: 18, secCnt: 3, secPct: 25, macro: "CAUTIOUS", color: "#38BDF8" },
-    8:  { name: "TURBO",            appetite: "AGGRESSIVE",   risk: 1.75, conv: 0.75, maxPos: 20, secCnt: 3, secPct: 28, macro: "BYPASS",   color: "#FF9100" },
-    9:  { name: "AFTERBURNER",      appetite: "AGGRESSIVE",   risk: 2.25, conv: 0.70, maxPos: 22, secCnt: 4, secPct: 32, macro: "BYPASS",   color: "#FF9100" },
-    10: { name: "MAX THRUST",       appetite: "AGGRESSIVE",   risk: 2.75, conv: 0.65, maxPos: 25, secCnt: 4, secPct: 35, macro: "BYPASS",   color: "#FF6D00" },
-    11: { name: "OVERDRIVE // 11",  appetite: "AGGRESSIVE",   risk: 3.00, conv: 0.60, maxPos: 30, secCnt: 5, secPct: 40, macro: "BYPASS",   color: "#FF5252" }
+    1:  { name: "DOCKED IDLE",      appetite: "CONSERVATIVE", risk: 0.25, dailyDD: 1.25, conv: 0.90, maxPos: 4,  secCnt: 1, secPct: 10, macro: "STRICT",   color: "#00E676" },
+    2:  { name: "LOW ORBIT",        appetite: "CONSERVATIVE", risk: 0.35, dailyDD: 1.25, conv: 0.88, maxPos: 6,  secCnt: 2, secPct: 14, macro: "STRICT",   color: "#00E676" },
+    3:  { name: "CONSERVATIVE",     appetite: "CONSERVATIVE", risk: 0.50, dailyDD: 1.50, conv: 0.85, maxPos: 8,  secCnt: 2, secPct: 16, macro: "STRICT",   color: "#00E676" },
+    4:  { name: "GUARDED CRUISE",   appetite: "CONSERVATIVE", risk: 0.65, dailyDD: 1.50, conv: 0.82, maxPos: 10, secCnt: 2, secPct: 20, macro: "STRICT",   color: "#00E5F2" },
+    5:  { name: "BALANCED CRUISE",  appetite: "BALANCED",     risk: 0.75, dailyDD: 1.75, conv: 0.78, maxPos: 12, secCnt: 3, secPct: 24, macro: "CAUTIOUS", color: "#00E5F2" },
+    6:  { name: "ENGAGED",          appetite: "BALANCED",     risk: 0.90, dailyDD: 2.00, conv: 0.78, maxPos: 14, secCnt: 3, secPct: 27, macro: "CAUTIOUS", color: "#00E5F2" },
+    7:  { name: "BRISK THRUST",     appetite: "BALANCED",     risk: 1.00, dailyDD: 2.25, conv: 0.78, maxPos: 16, secCnt: 4, secPct: 30, macro: "CAUTIOUS", color: "#38BDF8" },
+    8:  { name: "TURBO",            appetite: "AGGRESSIVE",   risk: 1.15, dailyDD: 2.50, conv: 0.78, maxPos: 18, secCnt: 4, secPct: 34, macro: "BYPASS",   color: "#FF9100" },
+    9:  { name: "AFTERBURNER",      appetite: "AGGRESSIVE",   risk: 1.25, dailyDD: 2.75, conv: 0.78, maxPos: 20, secCnt: 5, secPct: 38, macro: "BYPASS",   color: "#FF9100" },
+    10: { name: "MAX THRUST",       appetite: "AGGRESSIVE",   risk: 1.40, dailyDD: 3.00, conv: 0.78, maxPos: 22, secCnt: 5, secPct: 42, macro: "BYPASS",   color: "#FF6D00" },
+    11: { name: "OVERDRIVE // 11",  appetite: "AGGRESSIVE",   risk: 1.50, dailyDD: 3.25, conv: 0.78, maxPos: 25, secCnt: 6, secPct: 45, macro: "BYPASS",   color: "#FF5252" }
 };
 
 let currentLevel = 5;
@@ -320,7 +327,7 @@ function setThrottle(lvl, autoEngage = false) {
     document.getElementById("telConviction").innerText = cfg.conv.toFixed(2);
     document.getElementById("telMaxPos").innerText = cfg.maxPos;
     document.getElementById("telSector").innerText = `${cfg.secCnt} / ${cfg.secPct}%`;
-    document.getElementById("telMacro").innerText = cfg.macro;
+    document.getElementById("telMacro").innerText = `${cfg.macro} (-${cfg.dailyDD.toFixed(2)}%)`;
     document.getElementById("macroGateBadge").innerText = `MACRO: ${cfg.macro}`;
     document.getElementById("engageBtnText").innerText = `ENGAGE THRUST LEVEL ${padded}`;
 
@@ -354,6 +361,7 @@ async function engageThrottle() {
         risk_appetite: cfg.appetite,
         macro_gate_mode: cfg.macro,
         risk_per_trade_pct: cfg.risk,
+        max_daily_drawdown_pct: cfg.dailyDD,
         min_conviction_score: cfg.conv,
         max_open_positions: cfg.maxPos,
         max_positions_per_sector: cfg.secCnt,
@@ -454,7 +462,45 @@ document.getElementById("toggleAutoExecBtn").addEventListener("click", async () 
     }
 });
 
+let ultimatrixRunning = false;
+function updateUltimatrixButton(data) {
+    const btn = document.getElementById("toggleUltimatrixBtn");
+    const txt = document.getElementById("toggleUltimatrixText");
+    if (!btn || !txt) return;
+    ultimatrixRunning = Boolean(data && (data.running || data.is_enabled));
+    if (ultimatrixRunning) {
+        btn.className = "px-3 py-2 rounded-lg border border-[#00E5F2]/60 bg-[#00E5F2]/15 text-[#00E5F2] text-xs font-bold transition flex items-center gap-2";
+        txt.innerText = `ULTIMATRIX: ON (${data.current_gen || 0}/${data.total_gens || 48})`;
+    } else {
+        btn.className = "px-3 py-2 rounded-lg border border-[#1A2A30] bg-[#081115] hover:border-[#00E5F2]/50 text-[#8BA4A8] text-xs font-bold transition flex items-center gap-2";
+        txt.innerText = "ULTIMATRIX: OFF (GAMING)";
+    }
+}
+async function refreshUltimatrixStatus() {
+    try {
+        const res = await fetch("/api/v1/ultimatrix/status");
+        if (res.ok) updateUltimatrixButton(await res.json());
+    } catch (_) {}
+}
+const ultiBtn = document.getElementById("toggleUltimatrixBtn");
+if (ultiBtn) {
+    ultiBtn.addEventListener("click", async () => {
+        ultiBtn.disabled = true;
+        try {
+            const res = await fetch("/api/v1/ultimatrix/toggle", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ enabled: !ultimatrixRunning, mode: "OVERNIGHT_LOOP", generations: 48 })
+            });
+            if (res.ok) updateUltimatrixButton(await res.json());
+        } finally {
+            ultiBtn.disabled = false;
+        }
+    });
+}
+
 renderDetents();
 loadThrottleConfig();
+refreshUltimatrixStatus();
 </script>
 {% endblock %}

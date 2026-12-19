@@ -37,7 +37,8 @@ MIMIR_SCRIPTS = [
     "scrape_twitter.py",
     "fetch_fundamentals.py",
     "run_price_fetch.py",
-    "run_server.py"
+    "run_server.py",
+    "run_ultimatrix_daemon.py"
 ]
 
 

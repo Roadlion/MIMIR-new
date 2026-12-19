@@ -11,7 +11,8 @@ from .routers import (
     portfolio, backtest, trade_alerts, research, casino, 
     paper_trading, voice, earnings, auth_router, sitrep, system,
     mt5_trading,
-    copilot
+    copilot,
+    ultimatrix
 )
 from .config import get_settings
 from .auth import get_optional_current_user
@@ -43,6 +44,11 @@ async def startup_event():
     apply_low_process_priority()
     # Run DB integrity preflight check in background to auto-heal any disk page corruption
     threading.Thread(target=ensure_database_integrity, daemon=True).start()
+    try:
+        from .analytics.ultimatrix.schema import ensure_ultimatrix_schema
+        threading.Thread(target=ensure_ultimatrix_schema, daemon=True).start()
+    except Exception:
+        pass
     start_background_worker()
     threading.Thread(target=preseed_portfolio_logos, daemon=True).start()
     if (getattr(settings, "discord_bot_token", "") or "").strip():
@@ -88,6 +94,7 @@ app.include_router(sitrep.router, prefix="/api/v1/sitrep", tags=["sitrep"])
 app.include_router(system.router, prefix="/api/v1", tags=["system"])
 app.include_router(mt5_trading.router)
 app.include_router(copilot.router, prefix="/api/v1", tags=["copilot"])
+app.include_router(ultimatrix.router)
 
 # --- Static files (for CSS, JS, images) ---
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))

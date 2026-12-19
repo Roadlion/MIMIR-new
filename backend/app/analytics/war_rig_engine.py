@@ -20,6 +20,7 @@ Design Philosophy:
 """
 
 import math
+import json
 import logging
 from datetime import datetime, timedelta, timezone, date
 from typing import Dict, List, Optional, Any, Tuple
@@ -30,6 +31,8 @@ from ..database import get_db_connection
 from ..config import get_settings
 from .technical_analysis import analyze_technical_indicators
 from .paper_trader import is_us_stock
+from .ultimatrix.runtime_config import get_ultimatrix_runtime_params
+from .ultimatrix.news_event_study import classify_article, get_cached_news_multiplier
 from ..services.macro_tracker import is_buy_blocked_by_macro
 from ..services.sector_rotation_service import get_ticker_sector_tailwinds
 from ..services.discord_notifier import send_trade_alert as _discord_alert
@@ -113,17 +116,27 @@ def calculate_war_rig_execution_bounds(
     df_prices: pd.DataFrame
 ) -> Tuple[float, float, float, float]:
     """
-    Computes institutional asymmetric execution bounds:
+    Computes institutional asymmetric execution bounds using calibrated Ultimatrix
+    ATR multipliers (falling back to baseline defaults when uncalibrated):
     - Trigger: Last close
-    - Stop Loss: 1.35x ATR downside (tight invalidation, 3.0% - 5.5%)
-    - Target: 2.5x ATR upside (realistic swing projection, 8.0% - 16.0%)
-    - Guaranteed minimum R/R >= 2.5:1
+    - Stop Loss: sl_atr_mult * ATR downside (clamped [sl_min_pct, sl_max_pct])
+    - Target: tp_atr_mult * ATR upside (clamped [tp_min_pct, tp_max_pct])
+    - Guaranteed minimum R/R >= minimum_rr_ratio
     Returns: (trigger_price, target_price, stop_loss, risk_reward_ratio)
     """
+    rt = get_ultimatrix_runtime_params()
+    min_rr = float(rt.get("minimum_rr_ratio", MINIMUM_RR_RATIO))
+    sl_mult = float(rt.get("sl_atr_mult", 1.35))
+    sl_min = float(rt.get("sl_min_pct", 0.030))
+    sl_max = float(rt.get("sl_max_pct", 0.055))
+    tp_mult = float(rt.get("tp_atr_mult", 2.50))
+    tp_min = float(rt.get("tp_min_pct", 0.080))
+    tp_max = float(rt.get("tp_max_pct", 0.160))
+
     if df_prices.empty or len(df_prices) < 14:
         last_close = float(df_prices.iloc[-1]['close']) if not df_prices.empty else 100.0
-        sl = round(last_close * 0.95, 2)
-        tp = round(last_close * 1.15, 2)
+        sl = round(last_close * (1.0 - max(sl_min, 0.05)), 2)
+        tp = round(last_close * (1.0 + min(tp_max, 0.15)), 2)
         rr = (tp - last_close) / max(0.01, (last_close - sl))
         return last_close, tp, sl, rr
 
@@ -140,10 +153,10 @@ def calculate_war_rig_execution_bounds(
     if math.isnan(atr) or atr <= 0:
         atr = last_close * 0.03
 
-    # Institutional Asymmetry: 1.35x ATR SL (3.0%-5.5%), 2.5x ATR TP (8.0%-16.0%)
-    sl_dist = max(0.030 * last_close, min(0.055 * last_close, 1.35 * atr))
-    tp_dist = max(0.080 * last_close, min(0.160 * last_close, 2.5 * atr))
-    tp_dist = max(tp_dist, sl_dist * MINIMUM_RR_RATIO)
+    # Institutional Asymmetry (calibrated via Ultimatrix runtime_config)
+    sl_dist = max(sl_min * last_close, min(sl_max * last_close, sl_mult * atr))
+    tp_dist = max(tp_min * last_close, min(tp_max * last_close, tp_mult * atr))
+    tp_dist = max(tp_dist, sl_dist * min_rr)
 
     stop_loss = round(last_close - sl_dist, 2)
     target_price = round(last_close + tp_dist, 2)
@@ -592,22 +605,52 @@ class WarRigEngine:
                     }
 
             # 2. Check for Direct High-Magnitude Catalyst Articles (Tier 1 earnings/contract/guidance)
-            cur.execute(f"""
-                SELECT a.title, si.sentiment_score, si.confidence, si.magnitude, si.reasoning
-                FROM {settings.mimir_schema}.mimir_sentiment_impacts si
-                JOIN {settings.mimir_schema}.mimir_raw_articles a ON si.article_id = a.id
-                WHERE si.ticker = %s
-                  AND si.magnitude IN ('HIGH', 'MEDIUM')
-                  AND si.sentiment_score >= 0.35
-                  AND (a.published_ts AT TIME ZONE 'UTC')::date >= %s - INTERVAL '5 days'
-                  AND (a.published_ts AT TIME ZONE 'UTC')::date <= %s
-                ORDER BY si.confidence DESC, si.sentiment_score DESC
-                LIMIT 3
-            """, (ticker.strip().upper(), eval_date, eval_date))
-            mag_rows = cur.fetchall()
+            mag_rows = []
+            try:
+                cur.execute("SAVEPOINT sp_war_rig_news_cols")
+                cur.execute(f"""
+                    SELECT a.title, si.sentiment_score, si.confidence, si.magnitude, si.reasoning,
+                           a.event_type, a.source_tier, si.asset_sub_category
+                    FROM {settings.mimir_schema}.mimir_sentiment_impacts si
+                    JOIN {settings.mimir_schema}.mimir_raw_articles a ON si.article_id = a.id
+                    WHERE si.ticker = %s
+                      AND si.magnitude IN ('HIGH', 'MEDIUM')
+                      AND si.sentiment_score >= 0.35
+                      AND (a.published_ts AT TIME ZONE 'UTC')::date >= %s - INTERVAL '5 days'
+                      AND (a.published_ts AT TIME ZONE 'UTC')::date <= %s
+                    ORDER BY si.confidence DESC, si.sentiment_score DESC
+                    LIMIT 3
+                """, (ticker.strip().upper(), eval_date, eval_date))
+                mag_rows = cur.fetchall()
+                cur.execute("RELEASE SAVEPOINT sp_war_rig_news_cols")
+            except Exception:
+                try:
+                    cur.execute("ROLLBACK TO SAVEPOINT sp_war_rig_news_cols")
+                except Exception:
+                    pass
+                cur.execute(f"""
+                    SELECT a.title, si.sentiment_score, si.confidence, si.magnitude, si.reasoning
+                    FROM {settings.mimir_schema}.mimir_sentiment_impacts si
+                    JOIN {settings.mimir_schema}.mimir_raw_articles a ON si.article_id = a.id
+                    WHERE si.ticker = %s
+                      AND si.magnitude IN ('HIGH', 'MEDIUM')
+                      AND si.sentiment_score >= 0.35
+                      AND (a.published_ts AT TIME ZONE 'UTC')::date >= %s - INTERVAL '5 days'
+                      AND (a.published_ts AT TIME ZONE 'UTC')::date <= %s
+                    ORDER BY si.confidence DESC, si.sentiment_score DESC
+                    LIMIT 3
+                """, (ticker.strip().upper(), eval_date, eval_date))
+                mag_rows = cur.fetchall()
 
             if mag_rows:
                 high_mag_boost = 0.0
+                sec_etf = "SPY"
+                try:
+                    sec_info_tmp = get_ticker_sector_tailwinds(ticker, conn=db)
+                    sec_etf = sec_info_tmp.get("sector_etf", "SPY") or "SPY"
+                except Exception:
+                    pass
+
                 for row in mag_rows:
                     if isinstance(row, dict):
                         title = row.get("title", "")
@@ -615,15 +658,40 @@ class WarRigEngine:
                         conf = row.get("confidence", 0.5)
                         mag = row.get("magnitude", "MEDIUM")
                         reasoning = row.get("reasoning", "")
+                        ev_type = row.get("event_type")
+                        src_tier = row.get("source_tier")
+                        sub_cat = row.get("asset_sub_category") or "ALL"
                     else:
-                        title, score, conf, mag, reasoning = row
+                        title = row[0]
+                        score = row[1]
+                        conf = row[2]
+                        mag = row[3]
+                        reasoning = row[4]
+                        ev_type = row[5] if len(row) > 5 else None
+                        src_tier = row[6] if len(row) > 6 else None
+                        sub_cat = (row[7] if len(row) > 7 else None) or "ALL"
+
+                    if not ev_type or not src_tier:
+                        ev_type_det, src_tier_det = classify_article(str(title), str(reasoning or ""))
+                        ev_type = ev_type or ev_type_det
+                        src_tier = src_tier or src_tier_det
+
+                    news_mult = get_cached_news_multiplier(
+                        sector_etf=sec_etf,
+                        sub_category=sub_cat,
+                        event_type=ev_type,
+                        source_tier=src_tier,
+                    )
                     details["headlines"].append(str(title)[:120])
+                    details["news_event_type"] = ev_type
+                    details["news_source_tier"] = src_tier
+                    details["news_multiplier"] = round(news_mult, 3)
                     mag_weight = 14.0 if mag == 'HIGH' else 8.0
-                    art_score = float(score) * 16.0 + mag_weight * float(conf)
+                    art_score = (float(score) * 16.0 + mag_weight * float(conf)) * news_mult
                     high_mag_boost = max(high_mag_boost, art_score)
 
                 # Combine or upgrade turbo_b_score
-                turbo_b_score = max(turbo_b_score, min(30.0, high_mag_boost))
+                turbo_b_score = max(turbo_b_score, min(32.0, high_mag_boost))
                 details["turbo_b_active"] = True
 
             # ── TURBO C: Institutional Breakout & Relative Strength Flow ────────
@@ -948,10 +1016,51 @@ class WarRigEngine:
         if not passes_asymmetry:
             return None
 
-        # Crankshaft Convergence
-        composite_conviction = c1_score + c2_score + c3_score
+        # Crankshaft Convergence + Optional Ultimatrix Meta-Calibration
+        rt = get_ultimatrix_runtime_params()
+        raw_composite = c1_score + c2_score + c3_score
 
-        if composite_conviction < WAR_RIG_CONVICTION_THRESHOLD:
+        feature_snapshot = {
+            "c1_score": round(float(c1_score), 2),
+            "c2_score": round(float(c2_score), 2),
+            "c3_score": round(float(c3_score), 2),
+            "sector_etf": c1_details.get("sector_etf", "SPY"),
+            "sector_phase": c1_details.get("sector_phase", "UNKNOWN"),
+            "rs_vs_spy_5d": float(c1_details.get("rs_vs_spy_5d", 0.0) or 0.0),
+            "turbo_a_active": bool(c2_details.get("turbo_a_active")),
+            "turbo_b_active": bool(c2_details.get("turbo_b_active")),
+            "turbo_c_active": bool(c2_details.get("turbo_c_active")),
+            "news_event_type": c2_details.get("news_event_type", "GENERAL_CORPORATE"),
+            "news_source_tier": c2_details.get("news_source_tier", "TIER2_FIN_PRESS"),
+            "news_multiplier": float(c2_details.get("news_multiplier", 1.0) or 1.0),
+            "ihmr": float(c2_details.get("pre_earnings", {}).get("ihmr", 1.0) or 1.0),
+            "spillover_score": float(c2_details.get("spillover", {}).get("spillover_score", 0.0) or 0.0),
+            "rsi": float(c3_details.get("rsi", 50.0) or 50.0),
+            "vol_ratio": float(c3_details.get("vol_ratio", 1.0) or 1.0),
+            "vol_regime": c3_details.get("vol_regime", "STABLE"),
+            "seller_exhausted": bool(c3_details.get("seller_exhausted")),
+            "ou_zscore": float(c3_details.get("ou_zscore", 0.0) or 0.0),
+            "upside_pct": float(c3_details.get("upside_pct", 0.0) or 0.0),
+            "downside_pct": float(c3_details.get("downside_pct", 0.0) or 0.0),
+            "rr_ratio": float(c3_details.get("rr_ratio", 2.5) or 2.5),
+        }
+
+        meta_weights = rt.get("meta_weights") or {}
+        meta_delta = 0.0
+        if isinstance(meta_weights, dict) and meta_weights:
+            for k, w in meta_weights.items():
+                val = feature_snapshot.get(k)
+                if isinstance(val, bool):
+                    meta_delta += float(w) * (1.0 if val else 0.0)
+                elif isinstance(val, (int, float)):
+                    meta_delta += float(w) * float(val)
+            meta_delta = max(-12.0, min(12.0, meta_delta))
+
+        composite_conviction = max(0.0, min(100.0, raw_composite + meta_delta))
+        ultimatrix_meta_score = round(meta_delta, 3)
+
+        conv_threshold = float(rt.get("war_rig_conviction_threshold", WAR_RIG_CONVICTION_THRESHOLD))
+        if composite_conviction < conv_threshold:
             return None
 
         # Build Institutional Investment Thesis
@@ -1033,6 +1142,8 @@ class WarRigEngine:
             "cylinder_1_score": c1_score,
             "cylinder_2_score": c2_score,
             "cylinder_3_score": c3_score,
+            "ultimatrix_meta_score": ultimatrix_meta_score,
+            "feature_snapshot": feature_snapshot,
             "cylinder_details": {
                 "c1_score": c1_score,
                 "c1": c1_details,
@@ -1169,11 +1280,13 @@ def run_war_rig_scan(conn=None, top_n: int = 10) -> List[Dict[str, Any]]:
 
         # Purge toxic illiquid symbols, crypto, OTC, and foreign assets
         candidate_tickers = {t for t in candidate_tickers if is_us_stock(t)}
-        logger.info(f"[WAR_RIG] Scanning filtered universe of {len(candidate_tickers)} liquid US candidates through the unified crankshaft...")
+        sorted_candidates = sorted(candidate_tickers)
+        logger.info(f"[WAR_RIG] Scanning filtered universe of {len(sorted_candidates)} liquid US candidates through the unified crankshaft...")
         if close_conn:
             conn.commit()
 
-        for ticker in candidate_tickers:
+        candidate_signals: List[Dict[str, Any]] = []
+        for ticker in sorted_candidates:
             # Check duplicate signals in last 24 hours
             cur.execute(f"""
                 SELECT 1 FROM {settings.mimir_schema}.mimir_trade_signals
@@ -1192,7 +1305,46 @@ def run_war_rig_scan(conn=None, top_n: int = 10) -> List[Dict[str, Any]]:
                 # Release read locks promptly between tickers instead of holding one 10-minute transaction
                 conn.commit()
             if sig:
-                # Insert into database
+                candidate_signals.append(sig)
+
+        # Rank ALL passing signals deterministically by Conviction DESC, R/R DESC, Ticker ASC
+        candidate_signals.sort(
+            key=lambda s: (
+                -float(s.get("raw_conviction_pct", 0.0)),
+                -float(s.get("risk_reward_ratio", 0.0)),
+                str(s.get("ticker", "")),
+            )
+        )
+        selected_signals = candidate_signals[:top_n]
+
+        for sig in selected_signals:
+            new_signal_id = None
+            snap_json = json.dumps(sig.get("feature_snapshot") or {})
+            meta_score = float(sig.get("ultimatrix_meta_score") or 0.0)
+            try:
+                cur.execute("SAVEPOINT sp_sig_snap")
+                cur.execute(f"""
+                    INSERT INTO {settings.mimir_schema}.mimir_trade_signals
+                    (ticker, signal_type, catalyst_type, trigger_price, target_price, stop_loss,
+                     holding_period, headline, investment_thesis, conviction_score, sentiment_score,
+                     reason, feature_snapshot, ultimatrix_meta_score, status, created_at)
+                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s::jsonb, %s, 'PENDING', NOW())
+                    RETURNING id
+                """, (
+                    sig["ticker"], sig["signal_type"], sig["catalyst_type"],
+                    sig["trigger_price"], sig["target_price"], sig["stop_loss"],
+                    sig["holding_period"], sig["headline"], sig["investment_thesis"],
+                    sig["conviction_score"], sig["cylinder_2_score"] / 50.0,
+                    sig["reason"], snap_json, meta_score,
+                ))
+                sig_id_row = cur.fetchone()
+                new_signal_id = sig_id_row[0] if sig_id_row else None
+                cur.execute("RELEASE SAVEPOINT sp_sig_snap")
+            except Exception:
+                try:
+                    cur.execute("ROLLBACK TO SAVEPOINT sp_sig_snap")
+                except Exception:
+                    pass
                 cur.execute(f"""
                     INSERT INTO {settings.mimir_schema}.mimir_trade_signals
                     (ticker, signal_type, catalyst_type, trigger_price, target_price, stop_loss,
@@ -1207,59 +1359,53 @@ def run_war_rig_scan(conn=None, top_n: int = 10) -> List[Dict[str, Any]]:
                 ))
                 sig_id_row = cur.fetchone()
                 new_signal_id = sig_id_row[0] if sig_id_row else None
-                conn.commit()
+            conn.commit()
 
-                # Dispatch Discord Notification
-                try:
-                    _discord_alert(
-                        ticker=sig["ticker"],
-                        signal_type=sig["signal_type"],
-                        trigger_price=sig["trigger_price"],
-                        target_price=sig["target_price"],
-                        stop_loss=sig["stop_loss"],
-                        sentiment_score=sig.get("cylinder_2_score", 0.0) / 50.0,
-                        catalyst_type=sig["catalyst_type"],
-                        headline=sig["headline"],
-                        reason=sig["reason"],
-                        holding_period=sig["holding_period"],
-                        conviction_score=sig["conviction_score"],
-                        investment_thesis=sig.get("investment_thesis"),
-                        cylinder_details=sig.get("cylinder_details"),
-                    )
-                except Exception as d_err:
-                    logger.warning(f"[WAR_RIG] Discord notify warning: {d_err}")
+            # Dispatch Discord Notification
+            try:
+                _discord_alert(
+                    ticker=sig["ticker"],
+                    signal_type=sig["signal_type"],
+                    trigger_price=sig["trigger_price"],
+                    target_price=sig["target_price"],
+                    stop_loss=sig["stop_loss"],
+                    sentiment_score=sig.get("cylinder_2_score", 0.0) / 50.0,
+                    catalyst_type=sig["catalyst_type"],
+                    headline=sig["headline"],
+                    reason=sig["reason"],
+                    holding_period=sig["holding_period"],
+                    conviction_score=sig["conviction_score"],
+                    investment_thesis=sig.get("investment_thesis"),
+                    cylinder_details=sig.get("cylinder_details"),
+                )
+            except Exception as d_err:
+                logger.warning(f"[WAR_RIG] Discord notify warning: {d_err}")
 
-                # Dispatch Personalized Co-Pilot alerts for each user's IRL portfolio
-                try:
-                    from ..services.copilot_allocator import dispatch_copilot_signals
-                    dispatch_copilot_signals(signal=sig, signal_id=new_signal_id, conn=conn)
-                except Exception as cp_err:
-                    logger.warning(f"[WAR_RIG] Co-Pilot dispatch warning: {cp_err}")
+            # Dispatch Personalized Co-Pilot alerts for each user's IRL portfolio
+            try:
+                from ..services.copilot_allocator import dispatch_copilot_signals
+                dispatch_copilot_signals(signal=sig, signal_id=new_signal_id, conn=conn)
+            except Exception as cp_err:
+                logger.warning(f"[WAR_RIG] Co-Pilot dispatch warning: {cp_err}")
 
-                # Automatically trigger MT5 Paper Trade execution for this signal
-                try:
-                    from .paper_trader import execute_single_paper_trade
-                    paper_trade_res = execute_single_paper_trade(
-                        signal_id=new_signal_id,
-                        ticker=sig["ticker"],
-                        signal_type=sig["signal_type"],
-                        trigger_price=sig["trigger_price"],
-                        target_price=sig["target_price"],
-                        stop_loss=sig["stop_loss"],
-                        conviction_score=sig["conviction_score"],
-                        catalyst_type=sig["catalyst_type"],
-                        reason=sig["reason"],
-                        conn=conn
-                    )
-                    sig["paper_trade"] = paper_trade_res
-                    logger.info(f"[WAR_RIG] MT5 Paper Trade result for {sig['ticker']}: {paper_trade_res.get('message')}")
-                except Exception as pt_err:
-                    logger.warning(f"[WAR_RIG] MT5 Paper Trade dispatch failed for {sig['ticker']}: {pt_err}")
+            generated_signals.append(sig)
+            logger.info(f"[WAR_RIG] Generated War Rig Signal: {sig['ticker']} ({sig['raw_conviction_pct']:.0f}% Conviction | {sig['risk_reward_ratio']:.1f}:1 R/R)")
 
-                generated_signals.append(sig)
-                logger.info(f"[WAR_RIG] Generated War Rig Signal: {sig['ticker']} ({sig['raw_conviction_pct']:.0f}% Conviction | {sig['risk_reward_ratio']:.1f}:1 R/R)")
-                if len(generated_signals) >= top_n:
-                    break
+        # Execute strictly through the single ranked funnel (enforces min_conviction_score, 5/day pacing & sector slots)
+        if generated_signals:
+            try:
+                from .paper_trader import auto_execute_pending_alerts
+                exec_summary = auto_execute_pending_alerts()
+                exec_by_ticker = {
+                    d.get("ticker"): d
+                    for d in exec_summary.get("executed_details", [])
+                    if isinstance(d, dict) and d.get("ticker")
+                }
+                for sig in generated_signals:
+                    sig["paper_trade"] = exec_by_ticker.get(sig["ticker"], {"message": exec_summary.get("message")})
+                logger.info(f"[WAR_RIG] Unified execution funnel result: {exec_summary.get('message')}")
+            except Exception as pt_err:
+                logger.warning(f"[WAR_RIG] Unified paper execution dispatch warning: {pt_err}")
 
         return generated_signals
 
