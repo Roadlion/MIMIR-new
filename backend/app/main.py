@@ -13,7 +13,8 @@ from .routers import (
     mt5_trading,
     copilot,
     ultimatrix,
-    polymarket
+    polymarket,
+    sensors
 )
 from .config import get_settings
 from .auth import get_optional_current_user
@@ -99,6 +100,7 @@ app.include_router(mt5_trading.router)
 app.include_router(copilot.router, prefix="/api/v1", tags=["copilot"])
 app.include_router(ultimatrix.router)
 app.include_router(polymarket.router, prefix="/api/v1/polymarket", tags=["polymarket"])
+app.include_router(sensors.router, prefix="/api/v1/sensors", tags=["sensors"])
 
 # --- Static files (for CSS, JS, images) ---
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -159,6 +161,10 @@ async def taxonomy_page(request: Request):
 @app.get("/polymarket", response_class=HTMLResponse)
 async def polymarket_page(request: Request):
     return templates.TemplateResponse(request, "polymarket.html")
+
+@app.get("/relationships", response_class=HTMLResponse)
+async def relationships_page(request: Request):
+    return templates.TemplateResponse(request, "relationships.html")
 
 @app.get("/stat-arb", response_class=HTMLResponse)
 @app.get("/guerilla", response_class=HTMLResponse)

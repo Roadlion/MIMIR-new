@@ -1,0 +1,334 @@
+{% extends "base.html" %}
+{% block title %}MIMIR — BMAP Relationship Map{% endblock %}
+
+{% block head_extra %}
+<style>
+    .bmap-shell {
+        background: radial-gradient(circle at 50% 50%, rgba(0, 166, 178, 0.08), rgba(6, 10, 13, 0.96) 65%);
+        border: 1px solid #1A2A30;
+    }
+    .bmap-node {
+        transition: transform 140ms ease, border-color 140ms ease, box-shadow 140ms ease;
+    }
+    .bmap-node:hover {
+        transform: translateY(-1px);
+        box-shadow: 0 0 14px rgba(0, 229, 242, 0.28);
+    }
+    .spoke-card {
+        background: rgba(11, 18, 23, 0.92);
+        border: 1px solid #1A2A30;
+    }
+    .sent-pos { background: rgba(16, 185, 129, 0.16); border-color: rgba(16, 185, 129, 0.55); color: #6ee7b7; }
+    .sent-neg { background: rgba(239, 68, 68, 0.16); border-color: rgba(239, 68, 68, 0.55); color: #fca5a5; }
+    .sent-neu { background: rgba(100, 116, 139, 0.16); border-color: rgba(100, 116, 139, 0.45); color: #cbd5e1; }
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="max-w-[1440px] mx-auto space-y-4 font-mono">
+    <!-- Top Bloomberg-style Command Bar -->
+    <div class="flex flex-col md:flex-row md:items-center justify-between gap-3 bg-[#091217] border border-[#1A2A30] rounded-xl px-4 py-3">
+        <div class="flex items-center gap-3 flex-wrap">
+            <span class="px-2.5 py-1 rounded bg-amber-500/20 border border-amber-500/50 text-amber-300 text-xs font-bold tracking-wider">BMAP</span>
+            <h1 class="text-base md:text-lg font-bold text-[#D6E5E3]">Relationship &amp; Spillover Map</h1>
+            <span id="sensorBadgeTop" class="hidden text-[11px] px-2.5 py-0.5 rounded bg-[#00A6B2]/15 border border-[#00A6B2]/40 text-[#00E5F2]"></span>
+        </div>
+
+        <div class="flex items-center gap-2 flex-wrap">
+            <input id="tickerInput" type="text" value="NVDA" maxlength="10"
+                   class="w-24 px-2.5 py-1.5 rounded bg-[#060A0D] border border-[#1E323A] text-xs font-bold text-[#00E5F2] uppercase focus:outline-none focus:border-[#00E5F2]"
+                   placeholder="TICKER" />
+            <button onclick="loadTicker(document.getElementById('tickerInput').value)"
+                    class="px-3 py-1.5 rounded bg-[#00A6B2] hover:bg-[#00E5F2] text-[#060A0D] text-xs font-bold transition">
+                LOAD
+            </button>
+            <div id="quickTickers" class="flex items-center gap-1 flex-wrap"></div>
+            <a href="/articles" class="px-2.5 py-1.5 rounded border border-[#1E323A] hover:border-[#00A6B2] text-[11px] text-[#8BA4A8] hover:text-[#D6E5E3]">
+                Story Arcs &rarr;
+            </a>
+        </div>
+    </div>
+
+    <!-- Main Hub-and-Spoke Canvas -->
+    <div class="bmap-shell rounded-2xl p-4 md:p-5 relative overflow-hidden">
+        <!-- Subtle radial SVG lines behind the 3-column hub grid -->
+        <svg class="hidden lg:block pointer-events-none absolute inset-0 w-full h-full opacity-35" viewBox="0 0 1200 680" preserveAspectRatio="none">
+            <g stroke="#00A6B2" stroke-width="1" stroke-dasharray="4 4">
+                <line x1="600" y1="340" x2="190" y2="115" />
+                <line x1="600" y1="340" x2="190" y2="340" />
+                <line x1="600" y1="340" x2="190" y2="565" />
+                <line x1="600" y1="340" x2="600" y2="90" />
+                <line x1="600" y1="340" x2="600" y2="590" />
+                <line x1="600" y1="340" x2="1010" y2="115" />
+                <line x1="600" y1="340" x2="1010" y2="340" />
+                <line x1="600" y1="340" x2="1010" y2="565" />
+            </g>
+        </svg>
+
+        <div class="relative z-10 grid grid-cols-1 lg:grid-cols-12 gap-4 items-center">
+            <!-- LEFT COLUMN: News, Events, Physical Shocks -->
+            <div class="lg:col-span-3 space-y-4">
+                <div class="spoke-card rounded-xl p-3">
+                    <div class="flex items-center justify-between mb-2">
+                        <span class="text-[11px] font-bold uppercase tracking-wider text-[#00E5F2]">News &amp; Arc</span>
+                        <span id="newsCount" class="text-[10px] text-[#4A6A70]">0</span>
+                    </div>
+                    <div id="newsList" class="space-y-1.5 text-[11px] max-h-44 overflow-y-auto"></div>
+                </div>
+
+                <div class="spoke-card rounded-xl p-3">
+                    <div class="flex items-center justify-between mb-2">
+                        <span class="text-[11px] font-bold uppercase tracking-wider text-amber-300">Catalysts &amp; Events</span>
+                        <span id="eventsCount" class="text-[10px] text-[#4A6A70]">0</span>
+                    </div>
+                    <div id="eventsList" class="space-y-1.5 text-[11px] max-h-40 overflow-y-auto"></div>
+                </div>
+
+                <div class="spoke-card rounded-xl p-3">
+                    <div class="flex items-center justify-between mb-2">
+                        <span class="text-[11px] font-bold uppercase tracking-wider text-rose-300">Physical Shocks</span>
+                        <span id="physCount" class="text-[10px] text-[#4A6A70]">0</span>
+                    </div>
+                    <div id="physList" class="space-y-1.5 text-[11px] text-[#8BA4A8]"></div>
+                </div>
+            </div>
+
+            <!-- CENTER COLUMN: Suppliers (top), HUB (center), Polymarket & Options (bottom) -->
+            <div class="lg:col-span-6 space-y-4">
+                <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    <div class="spoke-card rounded-xl p-3">
+                        <div class="flex items-center justify-between mb-2">
+                            <span class="text-[11px] font-bold uppercase tracking-wider text-emerald-300">Suppliers / Upstream</span>
+                            <span id="supCount" class="text-[10px] text-[#4A6A70]">0</span>
+                        </div>
+                        <div id="supGrid" class="flex flex-wrap gap-1.5"></div>
+                    </div>
+                    <div class="spoke-card rounded-xl p-3">
+                        <div class="flex items-center justify-between mb-2">
+                            <span class="text-[11px] font-bold uppercase tracking-wider text-rose-300">Peers / Competitors</span>
+                            <span id="peerCount" class="text-[10px] text-[#4A6A70]">0</span>
+                        </div>
+                        <div id="peerGrid" class="flex flex-wrap gap-1.5"></div>
+                    </div>
+                </div>
+
+                <!-- CENTER HUB NODE -->
+                <div class="mx-auto max-w-md rounded-2xl border-2 border-emerald-500/70 bg-gradient-to-br from-[#0B231D] to-[#081217] p-5 shadow-[0_0_40px_rgba(16,185,129,0.22)]">
+                    <div class="flex items-center justify-between">
+                        <div>
+                            <div class="flex items-center gap-2">
+                                <span id="hubTicker" class="text-3xl font-black text-[#D6E5E3]">NVDA</span>
+                                <span id="hubStage" class="px-2 py-0.5 rounded text-[10px] font-bold bg-[#00E5F2]/15 border border-[#00E5F2]/40 text-[#00E5F2]">LOADING</span>
+                            </div>
+                            <div id="hubArcHeadline" class="text-[11px] text-[#8BA4A8] mt-1">Fetching narrative snapshot...</div>
+                        </div>
+                        <div class="text-right">
+                            <div id="hubPrice" class="text-2xl font-bold text-white">--</div>
+                            <div id="hubChange" class="text-xs font-bold text-[#8BA4A8]">--</div>
+                        </div>
+                    </div>
+
+                    <div class="grid grid-cols-3 gap-2 mt-4 pt-3 border-t border-emerald-500/20 text-[10px]">
+                        <div>
+                            <div class="text-[#4A6A70]">NARR SLOPE 3D</div>
+                            <div id="hubSlope" class="text-xs font-bold text-[#D6E5E3]">--</div>
+                        </div>
+                        <div>
+                            <div class="text-[#4A6A70]">UPSTREAM IMP</div>
+                            <div id="hubUpstream" class="text-xs font-bold text-[#D6E5E3]">--</div>
+                        </div>
+                        <div>
+                            <div class="text-[#4A6A70]">PM vs NEWS GAP</div>
+                            <div id="hubGap" class="text-xs font-bold text-[#D6E5E3]">--</div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- BOTTOM: 3-Way Expectation Triangle -->
+                <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    <div class="spoke-card rounded-xl p-3">
+                        <div class="flex items-center justify-between mb-2">
+                            <span class="text-[11px] font-bold uppercase tracking-wider text-cyan-300">Polymarket Macro &amp; Asset</span>
+                            <span id="pmRegimeBadge" class="text-[10px] px-1.5 py-0.5 rounded bg-[#1A2A30] text-[#8BA4A8]">--</span>
+                        </div>
+                        <div id="pmBox" class="grid grid-cols-2 gap-2 text-[11px]"></div>
+                    </div>
+                    <div class="spoke-card rounded-xl p-3">
+                        <div class="flex items-center justify-between mb-2">
+                            <span class="text-[11px] font-bold uppercase tracking-wider text-violet-300">Options Positioning</span>
+                            <span id="optExpiry" class="text-[10px] text-[#4A6A70]">--</span>
+                        </div>
+                        <div id="optBox" class="grid grid-cols-2 gap-2 text-[11px]"></div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- RIGHT COLUMN: Customers / Downstream & Narrative Physics -->
+            <div class="lg:col-span-3 space-y-4">
+                <div class="spoke-card rounded-xl p-3">
+                    <div class="flex items-center justify-between mb-2">
+                        <span class="text-[11px] font-bold uppercase tracking-wider text-sky-300">Customers / Downstream</span>
+                        <span id="cusCount" class="text-[10px] text-[#4A6A70]">0</span>
+                    </div>
+                    <div id="cusGrid" class="flex flex-wrap gap-1.5"></div>
+                </div>
+
+                <div class="spoke-card rounded-xl p-3">
+                    <div class="flex items-center justify-between mb-2">
+                        <span class="text-[11px] font-bold uppercase tracking-wider text-[#00E5F2]">Narrative Physics</span>
+                        <span id="narrSource" class="text-[10px] text-[#4A6A70]">--</span>
+                    </div>
+                    <div id="narrBox" class="space-y-1.5 text-[11px]"></div>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<script>
+function sentClass(val) {
+    if (val === null || val === undefined) return 'sent-neu';
+    if (val >= 0.12) return 'sent-pos';
+    if (val <= -0.12) return 'sent-neg';
+    return 'sent-neu';
+}
+
+function fmtSigned(v, suffix = '', digits = 2) {
+    if (v === null || v === undefined || Number.isNaN(Number(v))) return '—';
+    const n = Number(v);
+    return `${n >= 0 ? '+' : ''}${n.toFixed(digits)}${suffix}`;
+}
+
+function renderNodeChips(elId, items) {
+    const el = document.getElementById(elId);
+    if (!items || !items.length) {
+        el.innerHTML = '<span class="text-[11px] text-[#4A6A70]">No active links</span>';
+        return;
+    }
+    el.innerHTML = items.map(n => {
+        const sc = sentClass(n.sentiment_7d);
+        const chg = n.chg_1d_pct !== null && n.chg_1d_pct !== undefined ? `${n.chg_1d_pct >= 0 ? '+' : ''}${n.chg_1d_pct.toFixed(1)}%` : '';
+        const title = `${n.relationship_type} | lag ${n.lead_lag_hours}h | decay ${n.decay_factor} | sent ${n.sentiment_7d ?? '—'}`;
+        return `<button onclick="loadTicker('${n.ticker}')" title="${title}"
+                  class="bmap-node px-2.5 py-1.5 rounded border text-[11px] font-bold flex flex-col items-start ${sc}">
+                  <span>${n.ticker}</span>
+                  <span class="text-[9px] opacity-80">${chg || n.relationship_type.slice(0, 6)}</span>
+                </button>`;
+    }).join('');
+}
+
+async function loadQuickTickers() {
+    try {
+        const r = await fetch('/api/v1/sensors/relationships-tickers?limit=8');
+        const data = await r.json();
+        const box = document.getElementById('quickTickers');
+        box.innerHTML = (data.tickers || []).slice(0, 6).map(t =>
+            `<button onclick="loadTicker('${t.ticker}')"
+               class="px-2 py-1 rounded bg-[#111A20] border border-[#1E323A] hover:border-[#00E5F2] text-[10px] text-[#8BA4A8] hover:text-[#00E5F2]">${t.ticker}</button>`
+        ).join('');
+    } catch (_) {}
+}
+
+async function loadTicker(rawTicker) {
+    const tk = (rawTicker || 'NVDA').trim().toUpperCase();
+    document.getElementById('tickerInput').value = tk;
+    document.getElementById('hubTicker').textContent = tk;
+    try {
+        const r = await fetch(`/api/v1/sensors/relationships/${encodeURIComponent(tk)}`);
+        const d = await r.json();
+
+        const p = d.price || {};
+        document.getElementById('hubPrice').textContent = p.close !== null ? `$${Number(p.close).toFixed(2)}` : '—';
+        const chgEl = document.getElementById('hubChange');
+        const c1 = p.chg_1d_pct, c5 = p.chg_5d_pct;
+        chgEl.textContent = `1D ${fmtSigned(c1, '%', 1)} | 5D ${fmtSigned(c5, '%', 1)}`;
+        chgEl.className = `text-xs font-bold ${(c1 ?? 0) >= 0 ? 'text-emerald-400' : 'text-rose-400'}`;
+
+        const n = d.narrative || {};
+        document.getElementById('hubStage').textContent = n.stage_label || 'QUIET';
+        document.getElementById('hubArcHeadline').textContent = (n.arc && n.arc.arc_headline) ? n.arc.arc_headline : (d.sensor_context?.badge || 'No LLM arc summary yet');
+        document.getElementById('hubSlope').textContent = fmtSigned(n.narr_sent_slope_3d, '', 2);
+        document.getElementById('hubUpstream').textContent = fmtSigned(n.upstream_narr_impulse, '', 2);
+        document.getElementById('hubGap').textContent = fmtSigned(n.pm_news_expectation_gap, '', 2);
+        document.getElementById('narrSource').textContent = n.source ? `${n.source} ${n.as_of_date || ''}` : 'NO DATA';
+
+        const badge = d.sensor_context?.badge || '';
+        const bTop = document.getElementById('sensorBadgeTop');
+        if (badge) { bTop.textContent = badge; bTop.classList.remove('hidden'); }
+        else { bTop.classList.add('hidden'); }
+
+        const sp = d.spokes || {};
+        document.getElementById('supCount').textContent = (sp.suppliers || []).length;
+        document.getElementById('cusCount').textContent = (sp.customers || []).length;
+        document.getElementById('peerCount').textContent = (sp.peers || []).length;
+        renderNodeChips('supGrid', sp.suppliers);
+        renderNodeChips('cusGrid', sp.customers);
+        renderNodeChips('peerGrid', sp.peers);
+
+        // News
+        const news = sp.news || [];
+        document.getElementById('newsCount').textContent = news.length;
+        document.getElementById('newsList').innerHTML = news.length
+            ? news.map(a => `<div class="p-1.5 rounded bg-[#081115] border border-[#1A2A30]">
+                <div class="text-[#D6E5E3] leading-snug">${a.title}</div>
+                <div class="text-[9px] text-[#4A6A70] mt-0.5 flex justify-between"><span>${a.source || ''}</span><span class="${(a.sentiment ?? 0) >= 0 ? 'text-emerald-400' : 'text-rose-400'}">${fmtSigned(a.sentiment, '', 2)}</span></div>
+              </div>`).join('')
+            : '<div class="text-[#4A6A70]">No recent articles</div>';
+
+        // Catalysts & Events
+        const cats = sp.catalysts || [], evs = sp.events || [];
+        document.getElementById('eventsCount').textContent = cats.length + evs.length;
+        const comb = [
+            ...cats.map(c => `<div class="p-1.5 rounded bg-amber-500/10 border border-amber-500/30"><div class="text-[9px] font-bold text-amber-300">${c.catalyst_type}</div><div class="text-[#D6E5E3]">${c.headline}</div></div>`),
+            ...evs.map(e => `<div class="p-1.5 rounded bg-[#081115] border border-[#1A2A30]"><div class="text-[9px] font-bold text-[#00A6B2]">${e.kind} · ${(e.date || '').slice(0,10)}</div><div class="text-[#D6E5E3]">${e.title}</div></div>`)
+        ];
+        document.getElementById('eventsList').innerHTML = comb.length ? comb.join('') : '<div class="text-[#4A6A70]">No upcoming events</div>';
+
+        // Physical
+        const ph = sp.physical || [];
+        document.getElementById('physCount').textContent = ph.length;
+        document.getElementById('physList').innerHTML = ph.length
+            ? ph.map(e => `<div class="p-1.5 rounded bg-rose-500/10 border border-rose-500/30"><div class="text-[9px] font-bold text-rose-300">${e.region} · SEV ${Number(e.severity||0).toFixed(2)}</div><div class="text-[#D6E5E3]">${e.title}</div></div>`).join('')
+            : '<div class="text-[#4A6A70]">No active shocks affecting ' + tk + '</div>';
+
+        // Polymarket
+        const pmM = sp.polymarket?.macro || {}, pmA = sp.polymarket?.asset || {};
+        document.getElementById('pmRegimeBadge').textContent = pmM.macro_regime || 'NO SNAPSHOT';
+        document.getElementById('pmBox').innerHTML = `
+            <div class="p-2 rounded bg-[#081115] border border-[#1A2A30]"><div class="text-[9px] text-[#4A6A70]">FOMC EXP</div><div class="text-white font-bold">${fmtSigned(pmM.fomc_expected_bps, ' bps', 1)}</div></div>
+            <div class="p-2 rounded bg-[#081115] border border-[#1A2A30]"><div class="text-[9px] text-[#4A6A70]">FOMC 24H</div><div class="text-white font-bold">${fmtSigned(pmM.fomc_shock_24h_bps, ' bps', 1)}</div></div>
+            <div class="p-2 rounded bg-[#081115] border border-[#1A2A30]"><div class="text-[9px] text-[#4A6A70]">RECESSION</div><div class="text-white font-bold">${pmM.recession_prob != null ? (pmM.recession_prob*100).toFixed(1)+'%' : '—'}</div></div>
+            <div class="p-2 rounded bg-[#081115] border border-[#1A2A30]"><div class="text-[9px] text-[#4A6A70]">${tk} DISLOC</div><div class="font-bold ${(pmA.bull_disloc??0)>=0?'text-emerald-400':'text-rose-400'}">${fmtSigned(pmA.bull_disloc, '', 3)}</div></div>`;
+
+        // Options
+        const op = sp.options || {};
+        document.getElementById('optExpiry').textContent = op.expiry_date ? `Exp ${op.expiry_date}` : 'NO SNAPSHOT';
+        document.getElementById('optBox').innerHTML = `
+            <div class="p-2 rounded bg-[#081115] border border-[#1A2A30]"><div class="text-[9px] text-[#4A6A70]">ATM IV</div><div class="text-white font-bold">${op.atm_iv != null ? (op.atm_iv*100).toFixed(1)+'%' : '—'}</div></div>
+            <div class="p-2 rounded bg-[#081115] border border-[#1A2A30]"><div class="text-[9px] text-[#4A6A70]">P/C VOL</div><div class="text-white font-bold">${op.put_call_vol_ratio != null ? Number(op.put_call_vol_ratio).toFixed(2) : '—'}</div></div>
+            <div class="p-2 rounded bg-[#081115] border border-[#1A2A30]"><div class="text-[9px] text-[#4A6A70]">P/C OI</div><div class="text-white font-bold">${op.put_call_oi_ratio != null ? Number(op.put_call_oi_ratio).toFixed(2) : '—'}</div></div>
+            <div class="p-2 rounded bg-[#081115] border border-[#1A2A30]"><div class="text-[9px] text-[#4A6A70]">25D SKEW</div><div class="text-white font-bold">${op.iv_skew_25d_approx != null ? (op.iv_skew_25d_approx*100).toFixed(1)+'%' : '—'}</div></div>`;
+
+        // Narrative Physics
+        document.getElementById('narrBox').innerHTML = [
+            ['Article Accel', fmtSigned(n.narr_article_accel, '', 2)],
+            ['Novelty Ratio', n.narr_novelty_ratio != null ? `${(n.narr_novelty_ratio*100).toFixed(0)}%` : '—'],
+            ['Sent Level (7d)', fmtSigned(n.narr_sent_level, '', 2)],
+            ['Peer Divergence', fmtSigned(n.peer_narr_divergence, '', 2)],
+            ['Social vs PM Gap', fmtSigned(n.social_vs_polymarket_gap, '', 2)],
+            ['Age Hours', n.narr_age_hours != null ? `${Number(n.narr_age_hours).toFixed(0)}h` : '—'],
+        ].map(([k, v]) => `<div class="flex justify-between border-b border-[#1A2A30]/60 pb-1"><span class="text-[#8BA4A8]">${k}</span><span class="font-bold text-[#D6E5E3]">${v}</span></div>`).join('');
+    } catch (e) {
+        console.error('BMAP load error', e);
+    }
+}
+
+document.getElementById('tickerInput').addEventListener('keydown', e => {
+    if (e.key === 'Enter') loadTicker(e.target.value);
+});
+
+const urlTk = new URLSearchParams(window.location.search).get('ticker');
+loadQuickTickers();
+loadTicker(urlTk || 'NVDA');
+</script>
+{% endblock %}

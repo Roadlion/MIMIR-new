@@ -1027,6 +1027,15 @@ class WarRigEngine:
         rt = get_ultimatrix_runtime_params()
         raw_composite = c1_score + c2_score + c3_score
 
+        # Non-blocking point-in-time sensor context badge (stored snapshots only; skipped in backtests)
+        sensor_ctx: Dict[str, Any] = {}
+        if as_of_date is None:
+            try:
+                from .sensors.sensor_context import get_ticker_sensor_context
+                sensor_ctx = get_ticker_sensor_context(ticker, conn=db)
+            except Exception:
+                sensor_ctx = {}
+
         feature_snapshot = {
             "c1_score": round(float(c1_score), 2),
             "c2_score": round(float(c2_score), 2),
@@ -1050,6 +1059,12 @@ class WarRigEngine:
             "upside_pct": float(c3_details.get("upside_pct", 0.0) or 0.0),
             "downside_pct": float(c3_details.get("downside_pct", 0.0) or 0.0),
             "rr_ratio": float(c3_details.get("rr_ratio", 2.5) or 2.5),
+            "pm_fomc_shock_24h_bps": sensor_ctx.get("pm_fomc_shock_24h_bps"),
+            "pm_bull_disloc": sensor_ctx.get("pm_bull_disloc"),
+            "opt_atm_iv": sensor_ctx.get("opt_atm_iv"),
+            "opt_pc_vol_ratio": sensor_ctx.get("opt_pc_vol_ratio"),
+            "phys_supply_shock_score": sensor_ctx.get("phys_supply_shock_score", 0.0),
+            "sensor_badge": sensor_ctx.get("badge", ""),
         }
 
         meta_weights = rt.get("meta_weights") or {}
@@ -1099,13 +1114,16 @@ class WarRigEngine:
         if abs(c3_details.get('ou_zscore', 0.0)) >= 0.5:
             micro_notes.append(c3_details['ou_note'])
 
+        sensor_badge = sensor_ctx.get("badge") or ""
+        badge_line = f"\n📡 SENSORS: {sensor_badge}" if sensor_badge else ""
         thesis = (
             f"[WAR RIG ALPHA TRANSMISSION] {ticker} — Composite Conviction: {composite_conviction:.1f}%\n"
             f"━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n"
             f"⚡ CYLINDER 1 (Macro & Sector): [{c1_details.get('sector_phase', 'NEUTRAL')}] {c1_details.get('sector_thesis', '')}\n"
             f"🔥 CYLINDER 2 (Catalyst V8): {' & '.join(catalyst_desc)}\n"
             f"🎯 CYLINDER 3 (Microstructure): {' | '.join(micro_notes)}\n"
-            f"⚖️ ASYMMETRY GATE: Entry ${trigger_p:.2f} | Target ${target_p:.2f} (+{c3_details['upside_pct']}%) | Stop ${stop_p:.2f} (-{c3_details['downside_pct']}%) | R/R: {rr:.2f}:1\n"
+            f"⚖️ ASYMMETRY GATE: Entry ${trigger_p:.2f} | Target ${target_p:.2f} (+{c3_details['upside_pct']}%) | Stop ${stop_p:.2f} (-{c3_details['downside_pct']}%) | R/R: {rr:.2f}:1"
+            f"{badge_line}\n"
             f"━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
         )
 

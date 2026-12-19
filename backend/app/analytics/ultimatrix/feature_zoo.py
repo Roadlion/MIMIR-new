@@ -52,6 +52,13 @@ ISLAND_FEATURE_POOLS: Dict[int, List[str]] = {
         "sent_velocity", "sent_acceleration", "price_sent_gap",
         "pro_retail_div", "vol_sent_mismatch", "panic_score",
         "cmf_20", "ou_sec_60", "mimir_wyckoff", "clenow_20",
+        # Multi-Day Narrative physics (backfilled from 295k+ articles)
+        "narr_sent_slope_3d", "narr_article_accel",
+        "narr_novelty_ratio", "upstream_narr_impulse",
+        # Forward-accumulating market-implied & physical sensors
+        "pm_fomc_shock_24h", "pm_recession_delta_24h", "pm_bull_disloc",
+        "pm_news_expectation_gap", "social_vs_polymarket_gap",
+        "opt_iv_change_3d", "opt_pc_ratio_z", "phys_supply_shock_score",
     ],
 }
 
@@ -377,13 +384,20 @@ def inject_ultimatrix_features_into_dfs(
     rel_v = (vol_df / adv20).clip(0.0, 5.0)
     mimir_wyckoff = _cs_zscore_df((clv * rel_v).rolling(10, min_periods=4).mean().fillna(0.0))
 
-    # MIMIR Behavioral / Catalyst features (safe fallback to 0 if not pre-loaded)
+    # MIMIR Behavioral / Catalyst / Sensor features (safe fallback to 0 if not pre-loaded)
     zero_df = pd.DataFrame(0.0, index=dates, columns=syms)
     sent_df = dfs.get("sentiment", zero_df)
     dfs.setdefault("calibrated_news_alpha", _cs_zscore_df(sent_df))
     dfs.setdefault("news_noise_penalty", zero_df)
     dfs.setdefault("spillover_alpha", _cs_zscore_df(dfs.get("sentiment_spillover", sent_df)))
     dfs.setdefault("pre_earnings_impulse", zero_df)
+    for _sf in (
+        "narr_sent_slope_3d", "narr_article_accel", "narr_novelty_ratio", "upstream_narr_impulse",
+        "pm_fomc_shock_24h", "pm_recession_delta_24h", "pm_bull_disloc",
+        "pm_news_expectation_gap", "social_vs_polymarket_gap",
+        "opt_iv_change_3d", "opt_pc_ratio_z", "phys_supply_shock_score",
+    ):
+        dfs.setdefault(_sf, zero_df)
 
     new_feats = {
         "rm5": rm5, "rm10": rm10, "rm20": rm20, "rm60": rm60, "mom_accel": mom_accel,
@@ -521,6 +535,15 @@ def build_ultimatrix_dataset(
     eng.dfs["news_noise_penalty"] = _cs_zscore_df(-noise_df)
     eng.dfs["spillover_alpha"] = _cs_zscore_df(eng.dfs.get("sentiment_spillover", sent_df))
     eng.dfs["pre_earnings_impulse"] = _cs_zscore_df(eng.dfs.get("price_sent_gap", sent_df))
+
+    # Load strictly causal snapshot-backed sensor panels (narrative, PM, options, physical)
+    try:
+        from ..sensors.panels import load_causal_sensor_panels
+        sensor_panels = load_causal_sensor_panels(eng.dfs["close"].index, keep_cols)
+        for sf_name, sf_df in sensor_panels.items():
+            eng.dfs[sf_name] = sf_df.replace([np.inf, -np.inf], 0.0).fillna(0.0)
+    except Exception as sp_err:
+        logger.debug(f"[ULTIMATRIX_ZOO] Sensor panel load skipped: {sp_err}")
 
     inject_ultimatrix_features_into_dfs(eng.dfs, eng.active_mask, sectors=sectors)
 

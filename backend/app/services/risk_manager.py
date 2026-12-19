@@ -256,3 +256,17 @@ def check_microstructure_spread(ticker: str, ask_price: float, bid_price: float,
         return False, spread_pct
 
     return True, spread_pct
+
+
+def get_macro_adjusted_risk_multiplier(conn=None) -> Dict[str, Any]:
+    """
+    Advisory/optional soft risk-sizing scalar derived from the latest stored
+    Polymarket macro snapshot (FOMC 24h shock & recession probability jump).
+    Never hits live APIs; defaults to scalar=1.0 unless enabled in runtime config.
+    """
+    try:
+        from ..analytics.sensors.sensor_context import get_macro_risk_scalar
+        return get_macro_risk_scalar(conn=conn)
+    except Exception as e:
+        logger.debug(f"[RISK_SENTINEL] macro risk scalar note: {e}")
+        return {"scalar": 1.0, "applied": False, "regime": "ERROR", "reason": str(e)}
