@@ -1,21 +1,19 @@
 # bong_strats/strategies/__init__.py
 """
-MIMIR Strategy Hub: Organized Topic Modules
+MIMIR Strategy Hub: Streamlined High-Potential Quantitative Strategies
+======================================================================
+- WarRigStrategy: Flagship US Equities 3-Cylinder Crankshaft
+- OUMeanReversionStrategy: Book 1 Non-Equity / High-Vol (Gold, Commodities, Crypto)
+- PairStatArbitrageStrategy: Market-Neutral Kalman/OU Pairs (Backtest / APU)
+
+Retired strategies live in `archive/strategies/`.
 """
-from .gold import GoldMathScalperStrategy, GoldNewsSentimentStrategy
-from .momentum import BongScalperStrategy, VolumeExhaustionReversalStrategy
-from .mean_reversion import MeanReversionStrategy, BollingerBandStrategy
-from .arbitrage import DualHedgeStrategy, PairStatArbitrageStrategy
 from .flagship import WarRigStrategy
+from .mean_reversion import OUMeanReversionStrategy
+from .arbitrage import PairStatArbitrageStrategy
 
 __all__ = [
-    "GoldMathScalperStrategy",
-    "GoldNewsSentimentStrategy",
-    "BongScalperStrategy",
-    "VolumeExhaustionReversalStrategy",
-    "MeanReversionStrategy",
-    "BollingerBandStrategy",
-    "DualHedgeStrategy",
-    "PairStatArbitrageStrategy",
     "WarRigStrategy",
+    "OUMeanReversionStrategy",
+    "PairStatArbitrageStrategy",
 ]

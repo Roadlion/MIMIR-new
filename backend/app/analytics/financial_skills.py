@@ -15,13 +15,21 @@ from backend.app.database import get_db_connection_dict
 from backend.app.config import get_settings
 
 settings = get_settings()
+_FUND_DB_BACKOFF_UNTIL: float = 0.0
+
 
 def get_cached_asset_fundamentals(ticker: str) -> Optional[Dict[str, Any]]:
     """Retrieve full cached fundamental metrics from PostgreSQL."""
+    import time as _time
+    global _FUND_DB_BACKOFF_UNTIL
+    if _time.monotonic() < _FUND_DB_BACKOFF_UNTIL:
+        return None
     ticker = ticker.strip().upper()
-    conn = get_db_connection_dict()
-    cur = conn.cursor()
+    conn = None
+    cur = None
     try:
+        conn = get_db_connection_dict()
+        cur = conn.cursor()
         cur.execute(f"""
             SELECT ticker, pe_ratio, debt_to_equity, eps_growth, operating_margin,
                    ev_ebitda, price_to_sales, price_to_book, free_cash_flow, fcf_yield, roe,
@@ -30,8 +38,6 @@ def get_cached_asset_fundamentals(ticker: str) -> Optional[Dict[str, Any]]:
             WHERE ticker = %s
         """, (ticker,))
         row = cur.fetchone()
-        cur.close()
-        conn.close()
         if row:
             res = dict(row)
             numeric_fields = [
@@ -48,12 +54,16 @@ def get_cached_asset_fundamentals(ticker: str) -> Optional[Dict[str, Any]]:
             return res
         return None
     except Exception:
+        _FUND_DB_BACKOFF_UNTIL = _time.monotonic() + 60.0
+        return None
+    finally:
         try:
-            cur.close()
-            conn.close()
+            if cur is not None:
+                cur.close()
+            if conn is not None:
+                conn.close()
         except Exception:
             pass
-        return None
 
 def get_or_fetch_fundamentals(ticker: str) -> Optional[Dict[str, Any]]:
     """Retrieve cached fundamentals from PostgreSQL or dynamically fetch and cache via yfinance."""
@@ -110,40 +120,55 @@ def get_or_fetch_fundamentals(ticker: str) -> Optional[Dict[str, Any]]:
             "ebitda": float(ebitda) if ebitda is not None else None
         }
 
-        # Cache in PostgreSQL non-blockingly
-        conn = get_db_connection_dict()
-        cur = conn.cursor()
-        try:
-            cur.execute(f"""
-                INSERT INTO {settings.mimir_schema}.mimir_asset_fundamentals (
-                    ticker, pe_ratio, debt_to_equity, eps_growth, operating_margin,
-                    ev_ebitda, price_to_sales, price_to_book, free_cash_flow, fcf_yield, roe,
-                    updated_at
-                ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, NOW())
-                ON CONFLICT (ticker) DO UPDATE
-                SET pe_ratio = COALESCE(EXCLUDED.pe_ratio, mimir_asset_fundamentals.pe_ratio),
-                    debt_to_equity = COALESCE(EXCLUDED.debt_to_equity, mimir_asset_fundamentals.debt_to_equity),
-                    eps_growth = COALESCE(EXCLUDED.eps_growth, mimir_asset_fundamentals.eps_growth),
-                    operating_margin = COALESCE(EXCLUDED.operating_margin, mimir_asset_fundamentals.operating_margin),
-                    ev_ebitda = COALESCE(EXCLUDED.ev_ebitda, mimir_asset_fundamentals.ev_ebitda),
-                    price_to_sales = COALESCE(EXCLUDED.price_to_sales, mimir_asset_fundamentals.price_to_sales),
-                    price_to_book = COALESCE(EXCLUDED.price_to_book, mimir_asset_fundamentals.price_to_book),
-                    free_cash_flow = COALESCE(EXCLUDED.free_cash_flow, mimir_asset_fundamentals.free_cash_flow),
-                    fcf_yield = COALESCE(EXCLUDED.fcf_yield, mimir_asset_fundamentals.fcf_yield),
-                    roe = COALESCE(EXCLUDED.roe, mimir_asset_fundamentals.roe),
-                    updated_at = NOW()
-            """, (
-                ticker, fresh_data["pe_ratio"], fresh_data["debt_to_equity"], fresh_data["eps_growth"],
-                fresh_data["operating_margin"], fresh_data["ev_ebitda"], fresh_data["price_to_sales"],
-                fresh_data["price_to_book"], fresh_data["free_cash_flow"], fresh_data["fcf_yield"],
-                fresh_data["roe"]
-            ))
-            conn.commit()
-        except Exception:
-            conn.rollback()
-        finally:
-            cur.close()
-            conn.close()
+        # Cache in PostgreSQL non-blockingly (gracefully skipped if DB is offline)
+        import time as _time
+        global _FUND_DB_BACKOFF_UNTIL
+        if _time.monotonic() >= _FUND_DB_BACKOFF_UNTIL:
+            conn = None
+            cur = None
+            try:
+                conn = get_db_connection_dict()
+                cur = conn.cursor()
+                cur.execute(f"""
+                    INSERT INTO {settings.mimir_schema}.mimir_asset_fundamentals (
+                        ticker, pe_ratio, debt_to_equity, eps_growth, operating_margin,
+                        ev_ebitda, price_to_sales, price_to_book, free_cash_flow, fcf_yield, roe,
+                        updated_at
+                    ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, NOW())
+                    ON CONFLICT (ticker) DO UPDATE
+                    SET pe_ratio = COALESCE(EXCLUDED.pe_ratio, mimir_asset_fundamentals.pe_ratio),
+                        debt_to_equity = COALESCE(EXCLUDED.debt_to_equity, mimir_asset_fundamentals.debt_to_equity),
+                        eps_growth = COALESCE(EXCLUDED.eps_growth, mimir_asset_fundamentals.eps_growth),
+                        operating_margin = COALESCE(EXCLUDED.operating_margin, mimir_asset_fundamentals.operating_margin),
+                        ev_ebitda = COALESCE(EXCLUDED.ev_ebitda, mimir_asset_fundamentals.ev_ebitda),
+                        price_to_sales = COALESCE(EXCLUDED.price_to_sales, mimir_asset_fundamentals.price_to_sales),
+                        price_to_book = COALESCE(EXCLUDED.price_to_book, mimir_asset_fundamentals.price_to_book),
+                        free_cash_flow = COALESCE(EXCLUDED.free_cash_flow, mimir_asset_fundamentals.free_cash_flow),
+                        fcf_yield = COALESCE(EXCLUDED.fcf_yield, mimir_asset_fundamentals.fcf_yield),
+                        roe = COALESCE(EXCLUDED.roe, mimir_asset_fundamentals.roe),
+                        updated_at = NOW()
+                """, (
+                    ticker, fresh_data["pe_ratio"], fresh_data["debt_to_equity"], fresh_data["eps_growth"],
+                    fresh_data["operating_margin"], fresh_data["ev_ebitda"], fresh_data["price_to_sales"],
+                    fresh_data["price_to_book"], fresh_data["free_cash_flow"], fresh_data["fcf_yield"],
+                    fresh_data["roe"]
+                ))
+                conn.commit()
+            except Exception:
+                _FUND_DB_BACKOFF_UNTIL = _time.monotonic() + 60.0
+                if conn is not None:
+                    try:
+                        conn.rollback()
+                    except Exception:
+                        pass
+            finally:
+                try:
+                    if cur is not None:
+                        cur.close()
+                    if conn is not None:
+                        conn.close()
+                except Exception:
+                    pass
 
         return fresh_data
     except Exception:
@@ -820,3 +845,238 @@ def generate_pitch_pack(ticker: str) -> Dict[str, Any]:
         "lbo_summary": lbo,
         "earnings_summary": earnings
     }
+
+
+_FUNDAMENTAL_QUALITY_CACHE: Dict[str, tuple] = {}
+
+_INDEX_AND_SECTOR_ETFS = {
+    "SPY", "QQQ", "IWM", "DIA", "VOO", "VTI", "VEA", "VWO",
+    "XLK", "XLF", "XLV", "XLE", "XLI", "XLP", "XLY", "XLU", "XLC", "XLB", "XLRE",
+    "GLD", "SLV", "USO", "UNG", "IBIT", "BITO", "FBTC", "TQQQ", "SQQQ", "SOXL", "SOXS",
+    "TLT", "HYG", "LQD", "ARKK", "SMH",
+}
+
+
+def evaluate_fundamental_quality(
+    ticker: str,
+    cache_ttl: float = 3600.0,
+    fund_override: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    """
+    Deterministic 0-100 Financial-Sheet & Cash-Flow Fundamental Quality Gate for Book 2 (Company Assets).
+
+    Evaluates 4 pillars from cached/live financial statements:
+      1. Cash Flow Quality (0-30): Free Cash Flow sign & FCF Yield
+      2. Profitability & Efficiency (0-25): Operating Margin & ROE
+      3. Balance Sheet Solvency (0-20): Normalized Debt-to-Equity ratio
+      4. Growth & Valuation (0-25): EPS/Revenue Growth & DCF / P/E margin of safety
+
+    ETFs / index trackers bypass single-company balance-sheet checks cleanly.
+    """
+    import time as _time
+
+    clean = str(ticker or "").strip().upper().replace(".US", "").replace("#", "")
+    if clean in _INDEX_AND_SECTOR_ETFS:
+        return {
+            "ticker": clean,
+            "is_etf": True,
+            "data_available": True,
+            "quality_score": 70.0,
+            "grade": "ETF_INDEX",
+            "valuation_status": "INDEX_ETF",
+            "long_allowed": True,
+            "short_allowed": True,
+            "flags": [],
+            "summary": f"{clean}: Index/Sector ETF (single-company balance-sheet gate bypassed)",
+        }
+
+    if fund_override is None:
+        cached = _FUNDAMENTAL_QUALITY_CACHE.get(clean)
+        if cached and (_time.monotonic() - cached[0]) < cache_ttl:
+            return dict(cached[1])
+        fund = get_or_fetch_fundamentals(clean)
+    else:
+        fund = dict(fund_override)
+
+    if not fund:
+        res = {
+            "ticker": clean,
+            "is_etf": False,
+            "data_available": False,
+            "quality_score": 60.0,
+            "grade": "UNKNOWN",
+            "valuation_status": "UNKNOWN",
+            "long_allowed": True,  # Fail-open when data feed is unavailable
+            "short_allowed": True,
+            "flags": ["NO_FUND_DATA"],
+            "summary": f"{clean}: Fundamental data unavailable (fail-open)",
+        }
+        if fund_override is None:
+            _FUNDAMENTAL_QUALITY_CACHE[clean] = (_time.monotonic(), res)
+        return res
+
+    flags: List[str] = []
+    score = 0.0
+
+    # 1. Cash Flow Quality (0 - 30 pts)
+    fcf = fund.get("free_cash_flow")
+    fcf_yield = fund.get("fcf_yield")
+    if fcf is not None and float(fcf) < 0:
+        score += 4.0
+        flags.append("NEGATIVE_FCF")
+    elif fcf_yield is not None:
+        fy = float(fcf_yield)
+        if fy >= 0.04:
+            score += 30.0
+        elif fy >= 0.02:
+            score += 24.0
+        elif fy > 0.0:
+            score += 18.0
+        else:
+            score += 4.0
+            flags.append("NEGATIVE_FCF")
+    elif fcf is not None and float(fcf) > 0:
+        score += 20.0
+    else:
+        score += 15.0  # neutral when missing
+
+    # 2. Profitability & Capital Efficiency (0 - 25 pts)
+    op_margin = fund.get("operating_margin")
+    if op_margin is not None:
+        om = float(op_margin)
+        if om >= 0.20:
+            score += 15.0
+        elif om >= 0.10:
+            score += 12.0
+        elif om >= 0.03:
+            score += 8.0
+        elif om > 0.0:
+            score += 4.0
+        else:
+            flags.append("NEG_OP_MARGIN")
+    else:
+        score += 8.0
+
+    roe = fund.get("roe")
+    if roe is not None:
+        r_val = float(roe)
+        if r_val >= 0.15:
+            score += 10.0
+        elif r_val >= 0.08:
+            score += 7.0
+        elif r_val > 0.0:
+            score += 4.0
+        else:
+            flags.append("NEG_ROE")
+    else:
+        score += 5.0
+
+    # 3. Balance Sheet Solvency (0 - 20 pts)
+    dte = fund.get("debt_to_equity")
+    dte_ratio = None
+    if dte is not None:
+        d_raw = float(dte)
+        # yfinance returns D/E as percentage (e.g. 145.0 == 1.45x); normalize cleanly
+        dte_ratio = d_raw / 100.0 if abs(d_raw) > 10.0 else d_raw
+        if dte_ratio < 0:
+            score += 4.0
+            flags.append("NEG_EQUITY")
+        elif dte_ratio <= 0.60:
+            score += 20.0
+        elif dte_ratio <= 1.50:
+            score += 16.0
+        elif dte_ratio <= 2.50:
+            score += 10.0
+        else:
+            score += 3.0
+            flags.append("HIGH_LEVERAGE")
+    else:
+        score += 12.0
+
+    # 4. Growth & Valuation Margin of Safety (0 - 25 pts)
+    eps_g = fund.get("eps_growth")
+    if eps_g is not None:
+        eg = float(eps_g)
+        if eg >= 0.15:
+            score += 12.0
+        elif eg >= 0.05:
+            score += 9.0
+        elif eg >= 0.0:
+            score += 6.0
+        else:
+            score += 2.0
+            flags.append("NEG_GROWTH")
+    else:
+        score += 6.0
+
+    dcf_val = fund.get("dcf_intrinsic_value")
+    cur_p = fund.get("current_price")
+    pe = fund.get("pe_ratio")
+    val_status = str(fund.get("valuation_status") or "FAIR").upper()
+    dcf_upside_pct = None
+
+    if dcf_val is not None and cur_p is not None and float(cur_p) > 0:
+        dcf_upside_pct = (float(dcf_val) - float(cur_p)) / float(cur_p) * 100.0
+        if dcf_upside_pct >= 15.0:
+            score += 13.0
+            val_status = "UNDERVALUED"
+        elif dcf_upside_pct >= -10.0:
+            score += 9.0
+            val_status = "FAIR"
+        elif dcf_upside_pct >= -30.0:
+            score += 5.0
+            val_status = "STRETCHED"
+        else:
+            score += 2.0
+            val_status = "OVERVALUED"
+            flags.append("OVERVALUED_DCF")
+    elif pe is not None:
+        pe_f = float(pe)
+        if 0 < pe_f <= 22.0:
+            score += 11.0
+            if val_status == "FAIR":
+                val_status = "ATTRACTIVE_PE"
+        elif 22.0 < pe_f <= 38.0:
+            score += 8.0
+        elif 38.0 < pe_f <= 65.0:
+            score += 5.0
+        else:
+            score += 2.0
+            flags.append("EXTREME_PE")
+    else:
+        score += 6.0
+
+    score = round(float(score), 1)
+    if score >= 75.0:
+        grade = "A"
+    elif score >= 60.0:
+        grade = "B"
+    elif score >= 45.0:
+        grade = "C"
+    else:
+        grade = "D"
+
+    cash_burning_loss = ("NEGATIVE_FCF" in flags) and ("NEG_OP_MARGIN" in flags)
+    long_allowed = (score >= 48.0) and (not cash_burning_loss)
+    short_allowed = not (score >= 78.0 and val_status in ("UNDERVALUED", "ATTRACTIVE_PE"))
+
+    res = {
+        "ticker": clean,
+        "is_etf": False,
+        "data_available": True,
+        "quality_score": score,
+        "grade": grade,
+        "valuation_status": val_status,
+        "fcf_yield_pct": round(float(fcf_yield) * 100.0, 2) if fcf_yield is not None else None,
+        "operating_margin_pct": round(float(op_margin) * 100.0, 2) if op_margin is not None else None,
+        "debt_to_equity_x": round(dte_ratio, 2) if dte_ratio is not None else None,
+        "dcf_upside_pct": round(dcf_upside_pct, 1) if dcf_upside_pct is not None else None,
+        "pe_ratio": round(float(pe), 1) if pe is not None else None,
+        "long_allowed": long_allowed,
+        "short_allowed": short_allowed,
+        "flags": flags,
+        "summary": f"{clean}: Grade {grade} ({score:.0f}/100, {val_status}, flags={','.join(flags) or 'CLEAN'})",
+    }
+    if fund_override is None:
+        _FUNDAMENTAL_QUALITY_CACHE[clean] = (_time.monotonic(), res)
+    return res

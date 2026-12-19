@@ -9,6 +9,8 @@ from backend.app.analytics.user_strategies.static_strategies import (
     BollingerBandStrategy,
     VolumeExhaustionReversalStrategy,
     PairStatArbitrageStrategy,
+    USER_STRATEGY_REGISTRY,
+    BACKTEST_STRATEGY_REGISTRY,
 )
 
 __all__ = [
@@ -17,4 +19,6 @@ __all__ = [
     "BollingerBandStrategy",
     "VolumeExhaustionReversalStrategy",
     "PairStatArbitrageStrategy",
+    "USER_STRATEGY_REGISTRY",
+    "BACKTEST_STRATEGY_REGISTRY",
 ]

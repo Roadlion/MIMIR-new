@@ -625,3 +625,156 @@ def scan_sector_rotation_runners(conn=None) -> List[Dict[str, Any]]:
             conn.close()
 
     return generated_signals
+
+
+# Defensive vs Growth / Tech Rotation Baskets
+GROWTH_TECH_ETFS = ("XLK", "XLY", "XLC")
+DEFENSIVE_ETFS = ("XLP", "XLU", "XLV")
+CYCLICAL_ETFS = ("XLE", "XLF", "XLI", "XLB")
+
+DEFENSIVE_LEADER_TICKERS = [
+    "PG", "COST", "WMT", "KO", "PEP",
+    "UNH", "JNJ", "LLY", "ABBV", "MRK",
+    "NEE", "SO", "DUK",
+]
+GROWTH_LEADER_TICKERS = [
+    "NVDA", "MSFT", "AAPL", "META", "GOOGL", "AVGO", "AMZN", "AMD",
+]
+
+_DEFENSIVE_ROTATION_CACHE: Dict[str, Any] = {"data": None, "ts": 0.0}
+
+
+def get_defensive_rotation_signal(conn=None, cache_ttl: float = 180.0) -> Dict[str, Any]:
+    """
+    Detects institutional cross-sector rotation between Growth/Tech (XLK, XLY, XLC)
+    and Defensive Safe-Haven sectors (XLP Staples, XLU Utilities, XLV Healthcare).
+
+    Example: When institutions sell Tech (XLK RS < -0.75%) and rotate capital into
+    Defensives (XLP/XLU/XLV RS > +0.50% or defensive-minus-growth spread >= +1.5%),
+    returns `rotation_regime = "ROTATION_TO_DEFENSIVE"` along with priority defensive
+    stock candidates and sector-level entry guidance.
+    """
+    global _DEFENSIVE_ROTATION_CACHE
+    now_ts = time.time()
+    if _DEFENSIVE_ROTATION_CACHE["data"] is not None and (now_ts - _DEFENSIVE_ROTATION_CACHE["ts"]) < cache_ttl:
+        return dict(_DEFENSIVE_ROTATION_CACHE["data"])
+
+    sectors_by_etf: Dict[str, Dict[str, Any]] = {}
+    source = "DB_MATRIX"
+
+    try:
+        matrix = get_sector_rotation_matrix(conn=conn)
+        for s in matrix.get("sectors", []):
+            etf = str(s.get("ticker") or "").upper()
+            if etf:
+                sectors_by_etf[etf] = s
+    except Exception as exc:
+        logger.warning(f"[SECTOR_ROTATION] DB matrix unavailable for defensive rotation check: {exc}")
+
+    # Fallback: compute live 5D RS vs SPY directly from MT5 D1 bars if DB is offline/empty
+    if not sectors_by_etf:
+        source = "MT5_FALLBACK"
+        try:
+            import MetaTrader5 as mt5
+            from ..integration.mt5_executor import initialize_mt5, resolve_broker_symbol
+            if initialize_mt5():
+                spy_sym = resolve_broker_symbol("SPY")
+                spy_rates = mt5.copy_rates_from_pos(spy_sym, mt5.TIMEFRAME_D1, 0, 10) if spy_sym else None
+                if spy_rates is not None and len(spy_rates) >= 6:
+                    spy_c = pd.DataFrame(spy_rates)["close"].astype(float)
+                    spy_5d = (float(spy_c.iloc[-1]) / float(spy_c.iloc[-6]) - 1.0) * 100.0
+                    for etf in GROWTH_TECH_ETFS + DEFENSIVE_ETFS + CYCLICAL_ETFS:
+                        sym = resolve_broker_symbol(etf)
+                        if not sym:
+                            continue
+                        r = mt5.copy_rates_from_pos(sym, mt5.TIMEFRAME_D1, 0, 10)
+                        if r is not None and len(r) >= 6:
+                            ec = pd.DataFrame(r)["close"].astype(float)
+                            ret_5d = (float(ec.iloc[-1]) / float(ec.iloc[-6]) - 1.0) * 100.0
+                            rs_5d = ret_5d - spy_5d
+                            phase = (
+                                "STEALTH_ACCUMULATION" if rs_5d >= 1.0 else
+                                "ACCUMULATION" if rs_5d >= 0.3 else
+                                "DISTRIBUTION" if rs_5d <= -0.8 else
+                                "CONSOLIDATION"
+                            )
+                            sectors_by_etf[etf] = {
+                                "ticker": etf,
+                                "sector": SECTOR_ETFS.get(etf, {}).get("sub_category", etf),
+                                "name": SECTOR_ETFS.get(etf, {}).get("name", etf),
+                                "rs_vs_spy_5d_pct": round(rs_5d, 2),
+                                "return_5d_pct": round(ret_5d, 2),
+                                "phase": phase,
+                            }
+        except Exception:
+            pass
+
+    growth_rs_vals = [float(sectors_by_etf[e]["rs_vs_spy_5d_pct"]) for e in GROWTH_TECH_ETFS if e in sectors_by_etf]
+    def_rs_vals = [float(sectors_by_etf[e]["rs_vs_spy_5d_pct"]) for e in DEFENSIVE_ETFS if e in sectors_by_etf]
+    tech_rs = float(sectors_by_etf["XLK"]["rs_vs_spy_5d_pct"]) if "XLK" in sectors_by_etf else (float(np.mean(growth_rs_vals)) if growth_rs_vals else 0.0)
+    growth_rs = float(np.mean(growth_rs_vals)) if growth_rs_vals else 0.0
+    defensive_rs = float(np.mean(def_rs_vals)) if def_rs_vals else 0.0
+    rotation_spread = defensive_rs - growth_rs  # Positive => Money moving into Defensives
+
+    if (tech_rs <= -0.75 and defensive_rs >= 0.40) or (rotation_spread >= 1.50 and defensive_rs > 0.0):
+        rotation_regime = "ROTATION_TO_DEFENSIVE"
+        preferred_tickers = list(DEFENSIVE_LEADER_TICKERS)
+        avoid_long_sectors = {"TECHNOLOGY", "CONSUMER_CYCLICAL", "COMMUNICATION_SERVICES"}
+        summary = (
+            f"Defensive Rotation Active: Tech/Growth selling off (XLK {tech_rs:+.2f}%, Growth {growth_rs:+.2f}% RS) "
+            f"while Defensives attract inflows ({defensive_rs:+.2f}% RS, spread {rotation_spread:+.2f}%)."
+        )
+    elif (tech_rs >= 0.75 and growth_rs >= 0.40 and rotation_spread <= -1.25) or rotation_spread <= -1.75:
+        rotation_regime = "ROTATION_TO_GROWTH"
+        preferred_tickers = list(GROWTH_LEADER_TICKERS)
+        avoid_long_sectors = set()
+        summary = (
+            f"Risk-On Tech/Growth Rotation: Tech leading (XLK {tech_rs:+.2f}%, Growth {growth_rs:+.2f}% RS) "
+            f"outperforming Defensives ({defensive_rs:+.2f}% RS, spread {rotation_spread:+.2f}%)."
+        )
+    else:
+        rotation_regime = "BALANCED"
+        preferred_tickers = []
+        avoid_long_sectors = set()
+        summary = (
+            f"Balanced Sector Flow: Growth {growth_rs:+.2f}% RS vs Defensives {defensive_rs:+.2f}% RS "
+            f"(spread {rotation_spread:+.2f}%)."
+        )
+
+    # Top inflowing & outflowing sectors for telemetry
+    ranked = sorted(sectors_by_etf.values(), key=lambda x: float(x.get("rs_vs_spy_5d_pct", 0.0)), reverse=True)
+    inflow_sectors = [s["sector"] for s in ranked if float(s.get("rs_vs_spy_5d_pct", 0.0)) >= 0.5][:3]
+    outflow_sectors = [s["sector"] for s in reversed(ranked) if float(s.get("rs_vs_spy_5d_pct", 0.0)) <= -0.5][:3]
+
+    res = {
+        "rotation_regime": rotation_regime,
+        "tech_rs_5d": round(tech_rs, 2),
+        "growth_rs_5d": round(growth_rs, 2),
+        "defensive_rs_5d": round(defensive_rs, 2),
+        "defensive_minus_growth_spread": round(rotation_spread, 2),
+        "preferred_tickers": preferred_tickers,
+        "avoid_long_sectors": sorted(avoid_long_sectors),
+        "inflow_sectors": inflow_sectors,
+        "outflow_sectors": outflow_sectors,
+        "sectors_by_etf": {k: {"phase": v.get("phase"), "rs_5d": v.get("rs_vs_spy_5d_pct")} for k, v in sectors_by_etf.items()},
+        "source": source,
+        "summary": summary,
+        "updated_at": datetime.now(timezone.utc).strftime("%H:%M:%S UTC"),
+    }
+    _DEFENSIVE_ROTATION_CACHE["data"] = res
+    _DEFENSIVE_ROTATION_CACHE["ts"] = now_ts
+    return dict(res)
+
+
+def classify_ticker_sector_fast(ticker: str) -> Optional[str]:
+    """Zero-latency sector lookup for live engine routing (static map + cached DB map)."""
+    tk = str(ticker or "").strip().upper().replace(".US", "").replace("#", "")
+    if tk in _TICKER_SECTOR_MAP:
+        return _TICKER_SECTOR_MAP[tk]
+    if tk in STATIC_TICKER_SECTORS:
+        return STATIC_TICKER_SECTORS[tk]
+    for etf, meta in SECTOR_ETFS.items():
+        if tk == etf:
+            return meta["sub_category"]
+    return None
+

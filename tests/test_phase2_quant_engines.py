@@ -236,7 +236,7 @@ def test_quick_strategy_indicators_bong_strats_dedup_and_backtester():
     from backend.app.analytics.user_strategies.static_strategies import DualHedgeStrategy as BackendDualHedge
     from bong_strats.static_strategies import DualHedgeStrategy as BongDualHedge
     import bong_strats.strategy_runner as bong_runner
-    from bong_strats.strategies.momentum.bong_scalper import BongScalperStrategy
+    from bong_strats.strategies.mean_reversion.ou_mean_reversion import OUMeanReversionStrategy
     from backend.app.analytics import strategy_backtester
 
     assert BackendDualHedge is BongDualHedge
@@ -257,9 +257,9 @@ def test_quick_strategy_indicators_bong_strats_dedup_and_backtester():
     assert len(atr_s) == 80
     assert len(ou_s) == 80
 
-    scalper = BongScalperStrategy()
-    assert scalper.tick(100.0, {"rsi_14": 25.0, "fast_ema": 102.0, "slow_ema": 100.0}) == ["OPEN_LONG"]
-    assert scalper.tick(105.0, {"rsi_14": 75.0, "fast_ema": 102.0, "slow_ema": 100.0}) == ["CLOSE_LONG"]
+    ou_strat = OUMeanReversionStrategy()
+    assert ou_strat.tick(100.0, {"ou_zscore": -2.5, "rsi_14": 30.0, "atr_14": 1.0}) == ["OPEN_LONG"]
+    assert ou_strat.tick(104.0, {"ou_zscore": 0.2, "rsi_14": 55.0, "atr_14": 1.0}) == ["CLOSE_LONG"]
 
     # Verify strategy_backtester CAGR & 4h periods_per_year
     bars = 504  # 1 full year of 4h equity bars (252 * 2)

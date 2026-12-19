@@ -153,6 +153,7 @@ def test_paper_trader_init_preserves_config_and_risk_parity_sizing():
 
     with patch.object(paper_trader, "get_paper_config", return_value=cfg), \
          patch.object(paper_trader, "get_terminal_and_account_status", return_value={"connected": True, "trade_allowed": True, "equity": 200000.0}), \
+         patch.object(paper_trader, "_get_mt5_live_price", return_value=100.0), \
          patch.object(paper_trader, "get_open_positions", return_value=[]), \
          patch("backend.app.services.sector_rotation_service.get_ticker_sector_tailwinds", return_value={"sector_name": "Technology"}), \
          patch("backend.app.services.macro_tracker.is_market_regime_bullish", return_value=(True, "BULL")), \

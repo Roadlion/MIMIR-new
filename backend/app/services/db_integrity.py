@@ -93,8 +93,8 @@ def verify_table(table_name: str, schema: str = "yggdrasil", auto_repair: bool =
         # Connect with bounded lock & statement timeouts so startup checks never wedge behind active writers
         conn = _get_raw_connection(autocommit=True, options="-c lock_timeout=5000 -c statement_timeout=15000")
         cur = conn.cursor()
-        cur.execute(f'SELECT count(*) FROM "{schema}"."{table_name}";')
-        count = cur.fetchone()[0]
+        cur.execute(f'SELECT 1 FROM "{schema}"."{table_name}" LIMIT 1;')
+        cur.fetchone()
         cur.close()
         conn.close()
         return True

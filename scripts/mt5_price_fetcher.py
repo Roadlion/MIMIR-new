@@ -19,7 +19,7 @@ sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from backend.app.database import get_db_connection
 from backend.app.config import get_settings
 from backend.app.routers.prices import DEFAULT_TICKERS
-from backend.app.services.process_manager import record_pid, apply_low_process_priority
+from backend.app.services.process_manager import record_pid, apply_low_process_priority, is_mt5_terminal_running
 from psycopg2.extras import execute_values
 
 # Record PID and set below-normal CPU priority for gaming friendliness
@@ -152,7 +152,30 @@ def parse_bar_time(raw_time) -> str:
     except (OSError, ValueError, OverflowError, TypeError):
         return None
 
+_fetcher_connected = False
 _MAX_BIGINT = 9223372036854775807
+
+
+def ensure_fetcher_mt5_connected() -> bool:
+    """Checks if MT5 terminal process is running and connected without auto-launching a closed terminal."""
+    global _fetcher_connected
+    if not is_mt5_terminal_running():
+        if _fetcher_connected:
+            try:
+                mt5.shutdown()
+            except Exception:
+                pass
+            _fetcher_connected = False
+        return False
+
+    if mt5.terminal_info() is not None:
+        _fetcher_connected = True
+        return True
+
+    if mt5.initialize():
+        _fetcher_connected = True
+        return True
+    return False
 
 
 def _parse_mt5_rate_row(b_symbol: str, bar) -> Optional[list]:
@@ -212,10 +235,15 @@ def _dedupe_and_sort_rows(batch_rows: list) -> list:
 
 
 def fetch_and_log():
+    if not ensure_fetcher_mt5_connected():
+        return
+
     log_time = datetime.now().strftime('%H:%M:%S')
     batch_rows = []
 
     for b_symbol in active_symbols:
+        if not is_mt5_terminal_running():
+            break
         try:
             rates = mt5.copy_rates_from_pos(b_symbol, mt5.TIMEFRAME_M1, 0, 1)
             if rates is not None and len(rates) > 0:
@@ -291,13 +319,16 @@ def fetch_and_log():
                     print(f"[DB ERROR] {e}")
                     break
 
-
 def fetch_and_log_hourly(bars_count: int = 2):
     """Fetches MT5 H1 bars and upserts them into mimir_hourly_ohlcv (powers v_mimir_daily_ohlcv)."""
+    if not ensure_fetcher_mt5_connected():
+        return
     log_time = datetime.now().strftime('%H:%M:%S')
     batch_rows = []
 
     for b_symbol in active_symbols:
+        if not is_mt5_terminal_running():
+            break
         try:
             rates = mt5.copy_rates_from_pos(b_symbol, mt5.TIMEFRAME_H1, 0, bars_count)
             if rates is not None and len(rates) > 0:
@@ -357,13 +388,8 @@ def fetch_and_log_hourly(bars_count: int = 2):
                 print(f"[HOURLY DB ERROR] {e}")
                 break
 
-def main():
-    # --- 2. Connect to MT5 ---
-    if not mt5.initialize():
-        print(f"[ERROR] MT5 initialization failed. Error code: {mt5.last_error()}")
-        sys.exit(1)
-    print("[SUCCESS] Connected to MT5 Terminal.")
 
+def _resolve_active_symbols():
     symbols = get_db_tickers()
     print(f"[INFO] Loaded {len(symbols)} distinct candidate tickers from database.")
 
@@ -373,13 +399,33 @@ def main():
             if resolved not in active_symbols:
                 active_symbols.append(resolved)
             symbol_map[resolved] = symbol
+    return len(symbols)
+
+
+def main():
+    # --- 2. Connect to MT5 (only if terminal is running; never force-launch MT5) ---
+    waiting_logged = False
+    while _running and not ensure_fetcher_mt5_connected():
+        if not waiting_logged:
+            print("[MT5] MetaTrader 5 terminal is not running. Waiting for MT5 to open...")
+            waiting_logged = True
+        for _ in range(5):
+            if not _running:
+                return
+            time.sleep(1)
+
+    if not _running:
+        return
+    print("[SUCCESS] Connected to MT5 Terminal.")
+
+    total_candidates = _resolve_active_symbols()
 
     if not active_symbols:
         print("[CRITICAL] No valid symbols to track. Stopping script.")
         mt5.shutdown()
         sys.exit(1)
 
-    print(f"[INFO] Successfully resolved {len(active_symbols)}/{len(symbols)} active broker symbols.")
+    print(f"[INFO] Successfully resolved {len(active_symbols)}/{total_candidates} active broker symbols.")
 
     # --- 3. Run Instantly First ---
     print("\n[STARTING] Pulling initial batch immediately...")
@@ -392,8 +438,25 @@ def main():
     print("\n[RUNNING] Initial pull done. Now entering 1-minute clock sync loop (H1 every 15m)...")
     minute_counter = 0
 
+    offline_logged = False
     try:
         while _running:
+            if not ensure_fetcher_mt5_connected():
+                if not offline_logged:
+                    print("\n[MT5] Terminal closed. Standing by idly until MT5 reopens...")
+                    offline_logged = True
+                for _ in range(5):
+                    if not _running:
+                        break
+                    time.sleep(1)
+                continue
+
+            if offline_logged:
+                print("\n[MT5] Terminal reopened! Reconnected and resuming price fetch.")
+                offline_logged = False
+                if not active_symbols:
+                    _resolve_active_symbols()
+
             # Perfect 1-minute clock alignment loop with 0.5s check intervals
             current_time = time.time()
             sleep_time = 60 - (current_time % 60)

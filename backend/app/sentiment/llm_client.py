@@ -9,8 +9,7 @@ from ..config import get_settings
 settings = get_settings()
 logger = logging.getLogger(__name__)
 
-
-def _get_configured_providers() -> List[Dict]:
+def _get_configured_providers(model: Optional[str] = None) -> List[Dict]:
     """Build ordered list of configured LLM providers (primary + fallbacks)."""
     providers = []
 
@@ -19,7 +18,7 @@ def _get_configured_providers() -> List[Dict]:
             "name": "DeepSeek",
             "api_key": settings.deepseek_api_key,
             "base_url": settings.deepseek_base_url,
-            "model": settings.deepseek_model,
+            "model": model or settings.deepseek_model,
             "headers": {
                 "Authorization": f"Bearer {settings.deepseek_api_key}",
                 "Content-Type": "application/json"
@@ -107,14 +106,15 @@ def send_chat_completion(
     return_full_message: bool = False,
     timeout: int = 60,
     disable_thinking: bool = False,
-    max_tokens: Optional[int] = None
+    max_tokens: Optional[int] = None,
+    model: Optional[str] = None
 ) -> str:
     """
     Unified LLM router that sends chat completion requests to DeepSeek,
     with cascading fallbacks to Groq, NVIDIA NIM, and OpenRouter if
     servers are down or keys are not provided.
     """
-    providers = _get_configured_providers()
+    providers = _get_configured_providers(model=model)
     last_error = None
     max_retries_per_provider = 3
 

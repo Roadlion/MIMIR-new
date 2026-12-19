@@ -218,16 +218,17 @@ def find_mimir_processes(exclude_pids: Optional[set] = None) -> List[psutil.Proc
 
 
 def close_mimir_console_windows(include_launcher: bool = True):
-    """Safely closes ONLY cmd.exe console windows matching MIMIR specific titles."""
+    """Safely closes ONLY cmd.exe console windows matching MIMIR specific titles in one shell call."""
     if sys.platform != "win32":
         return
     titles = MIMIR_CONSOLE_TITLES if include_launcher else [t for t in MIMIR_CONSOLE_TITLES if 'Server Launcher' not in t]
-    for title in titles:
-        try:
-            cmd = f'taskkill /FI "IMAGENAME eq cmd.exe" /FI "WINDOWTITLE eq {title}" /F >nul 2>&1'
-            subprocess.run(cmd, shell=True)
-        except Exception:
-            pass
+    if not titles:
+        return
+    try:
+        cmds = [f'taskkill /FI "IMAGENAME eq cmd.exe" /FI "WINDOWTITLE eq {t}" /F >nul 2>&1' for t in titles]
+        subprocess.run(" & ".join(cmds), shell=True)
+    except Exception:
+        pass
 
 
 def stop_all_processes(skip_current: bool = True, include_launcher: bool = True) -> Dict[str, Any]:
@@ -281,7 +282,7 @@ def stop_all_processes(skip_current: bool = True, include_launcher: bool = True)
     for name, pid in tracked.items():
         if pid in exclude:
             continue
-        if kill_process_tree(pid, timeout=1.0):
+        if kill_process_tree(pid, timeout=0.5):
             report["tracked_pids_stopped"].append({"name": name, "pid": pid})
 
     # 4. Terminate any orphan or untracked MIMIR processes
@@ -290,7 +291,7 @@ def stop_all_processes(skip_current: bool = True, include_launcher: bool = True)
         try:
             pid = proc.pid
             name = proc.name()
-            kill_process_tree(pid, timeout=1.0)
+            kill_process_tree(pid, timeout=0.5)
             report["orphan_processes_killed"].append({"name": name, "pid": pid})
         except Exception:
             pass
@@ -369,19 +370,64 @@ def apply_low_process_priority(pid: Optional[int] = None, force: bool = False):
         logger.debug(f"[PROCESS_MGR] Process priority note: {e}")
 
 
+_last_gc_collect_ts = 0.0
+
+
 def trim_process_memory(force_empty_working_set: bool = False):
     """
-    Collects unreferenced Python memory via gc.collect().
+    Collects unreferenced Python memory via gc.collect() (throttled in normal mode
+    to prevent frequent GIL stop-the-world pauses across FastAPI worker threads).
     Avoids aggressive Windows EmptyWorkingSet disk paging in normal mode to prevent
     painful hard page faults, SSD churn, and web UI micro-stutters.
     """
+    global _last_gc_collect_ts
     import gc
-    gc.collect()
-
     gamer_mode = os.environ.get("MIMIR_GAMER_MODE") == "1"
+    now = time.monotonic()
+    if gamer_mode or force_empty_working_set or (now - _last_gc_collect_ts >= 600.0):
+        gc.collect()
+        _last_gc_collect_ts = now
+
     if sys.platform == "win32" and (gamer_mode or force_empty_working_set):
         try:
             import ctypes
             ctypes.windll.psapi.EmptyWorkingSet(ctypes.windll.kernel32.GetCurrentProcess())
         except Exception:
             pass
+
+
+import threading as _threading
+
+_MT5_PROC_NAMES = ("terminal64.exe", "terminal.exe", "metatrader5.exe")
+_mt5_proc_lock = _threading.Lock()
+_mt5_proc_cache = (0.0, False)
+
+
+def is_mt5_terminal_running(cache_ttl: float = 5.0) -> bool:
+    """
+    Returns True if a MetaTrader 5 terminal process is currently running on Windows.
+    Caches the result for `cache_ttl` seconds so high-frequency UI/API polling never
+    hammers psutil or causes `mt5.initialize()` to relaunch a closed terminal.
+    """
+    global _mt5_proc_cache
+    if sys.platform != "win32":
+        return False
+
+    now = time.monotonic()
+    with _mt5_proc_lock:
+        cached_ts, cached_val = _mt5_proc_cache
+        if now - cached_ts < cache_ttl:
+            return cached_val
+
+        found = False
+        try:
+            for proc in psutil.process_iter(["name"]):
+                name = (proc.info.get("name") or "").lower()
+                if name in _MT5_PROC_NAMES:
+                    found = True
+                    break
+        except Exception:
+            found = False
+
+        _mt5_proc_cache = (time.monotonic(), found)
+        return found

@@ -19,69 +19,27 @@ settings = get_settings()
 
 DEFAULT_ACTIVE_STRATEGIES = ["war_rig"]
 
-# Standard descriptions and icons for built-in quants
+# Standard descriptions and icons for active streamlined strategies
 STRATEGY_METADATA = {
     "war_rig": {
-        "name": "War Rig Transmission Engine",
-        "category": "🌟 Flagship Quant Engines (Lion's Strat)",
+        "name": "War Rig Convergence Engine",
+        "category": "🌟 Flagship Quantitative Engine",
         "icon": "fas fa-car-side",
-        "description": "Unified 3-Cylinder Crankshaft: Macro Inflows + Catalyst Twin-Turbo + Microstructure (>=75% conviction).",
+        "description": "Unified 3-Cylinder Crankshaft: Sector Rotation + Catalyst Twin-Turbo (IHMR + Spillover v2) + Microstructure (>=78% conviction, >=2.5:1 R/R) + Polymarket Edge 4 Veto. US Stocks.",
         "is_flagship": True,
     },
     "stat_arb": {
-        "name": "Stat-Arb APU (Pairs Trading)",
-        "category": "🌟 Flagship Quant Engines (Lion's Strat)",
+        "name": "Stat-Arb APU (Kalman Pairs)",
+        "category": "🌟 Flagship Quantitative Engine",
         "icon": "fas fa-balance-scale",
-        "description": "Kalman-filtered cointegrated pairs trading with Ornstein-Uhlenbeck mean-reversion.",
+        "description": "Dollar-beta neutral Kalman + OU cointegrated pairs trading with dynamic supply-chain pair discovery.",
         "is_flagship": True,
     },
-    "gold_math_scalper": {
-        "name": "Gold Math Scalper",
-        "category": "🟡 Gold & Precious Metals",
-        "icon": "fas fa-coins",
-        "description": "Ornstein-Uhlenbeck micro-scalper with ATR risk management, half-life time exit, and inverse volatility parity sizing.",
-        "is_flagship": False,
-    },
-    "gold_news_sentiment": {
-        "name": "Gold Macro & News Sentiment",
-        "category": "🟡 Gold & Precious Metals",
-        "icon": "fas fa-newspaper",
-        "description": "Long/Short XAU based on central bank policy stances, geopolitical safe-haven flow, and sentiment momentum.",
-        "is_flagship": False,
-    },
-    "bong_scalper": {
-        "name": "Bong Scalper",
-        "category": "🚀 Momentum & Scalping",
-        "icon": "fas fa-bolt",
-        "description": "Fast EMA crossover with RSI oscillator confirmation for rapid intraday momentum.",
-        "is_flagship": False,
-    },
-    "dual_hedge": {
-        "name": "Dual Hedge Statistical Hedging",
-        "category": "⚖️ Arbitrage & Hedging",
-        "icon": "fas fa-arrows-split-up-and-left",
-        "description": "Dual-leg statistical hedging state-machine (FLAT -> INITIAL -> HEDGED -> SOLO).",
-        "is_flagship": False,
-    },
-    "mean_reversion": {
-        "name": "Mean Reversion (OU Z-Score)",
-        "category": "🔄 Mean Reversion & Volatility",
+    "ou_mean_reversion": {
+        "name": "OU Statistical Mean Reversion (Book 1)",
+        "category": "🔄 High-Vol Non-Equity Reversion",
         "icon": "fas fa-wave-square",
-        "description": "Pure Ornstein-Uhlenbeck z-score reversion (buys oversold, sells overbought).",
-        "is_flagship": False,
-    },
-    "bollinger_bands": {
-        "name": "Bollinger Bands & RSI Regime",
-        "category": "🔄 Mean Reversion & Volatility",
-        "icon": "fas fa-chart-line",
-        "description": "Bollinger Bands + RSI confirmation with volatility regime adaptation.",
-        "is_flagship": False,
-    },
-    "volume_exhaustion_reversal": {
-        "name": "Volume Exhaustion Reversal",
-        "category": "🚀 Momentum & Scalping",
-        "icon": "fas fa-chart-bar",
-        "description": "Swing reversal detected after exceptional-volume directional candle exhaustion.",
+        "description": "Ornstein-Uhlenbeck mean reversion with Yang-Zhang/KER V2 regime routing, cascade guards, and news veto for Gold, Commodities, and Crypto.",
         "is_flagship": False,
     },
 }

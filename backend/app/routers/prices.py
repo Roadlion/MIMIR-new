@@ -1,23 +1,25 @@
 from fastapi import APIRouter, Query, HTTPException, Request
 from typing import List, Optional
 from datetime import datetime, timedelta, timezone
-import yfinance as yf
-from yfinance import cache as yf_cache
-import pandas as pd
-import numpy as np
+from ..utils.lazy_import import LazyModule
 
-# Disable yfinance sqlite disk cookie cache to avoid persistent 401 crumb errors
-try:
-    yf_cache.get_cookie_cache().dummy = True
-    print("[YFINANCE] cookie disk cache disabled (dummy=True)")
-except Exception as e:
-    print(f"[YFINANCE] failed to disable cookie cache: {e}")
+
+def _disable_yf_cookie_cache(yf_mod):
+    try:
+        yf_mod.cache.get_cookie_cache().dummy = True
+        print("[YFINANCE] cookie disk cache disabled (dummy=True)")
+    except Exception as e:
+        print(f"[YFINANCE] failed to disable cookie cache: {e}")
+
+
+yf = LazyModule("yfinance", on_load=_disable_yf_cookie_cache)
+pd = LazyModule("pandas")
+np = LazyModule("numpy")
 import psycopg2
 import time
 import warnings
 warnings.filterwarnings("ignore", message="Unverified HTTPS request")
 from concurrent.futures import ThreadPoolExecutor
-from curl_cffi.requests import Session
 from psycopg2.extras import execute_values, RealDictCursor
 from ..database import get_db_connection_dict, get_db_connection
 from ..config import get_settings
@@ -39,6 +41,7 @@ _tls = _thr.local()
 
 def _get_tls_session():
     if not hasattr(_tls, 'session'):
+        from curl_cffi.requests import Session
         sess = Session(impersonate="chrome")
         sess.verify = False
         sess.headers.update({
