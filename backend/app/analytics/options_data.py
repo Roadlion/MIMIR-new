@@ -180,14 +180,18 @@ class YFinanceOptionsProvider(OptionsDataProvider):
                     puts[exp_date] = []
                     continue
                     
-                calls[exp_date] = [
-                    self._row_to_contract(r.to_dict(), dte) 
-                    for _, r in chain.calls.iterrows()
-                ]
-                puts[exp_date] = [
-                    self._row_to_contract(r.to_dict(), dte) 
-                    for _, r in chain.puts.iterrows()
-                ]
+                calls_df = getattr(chain, "calls", None)
+                puts_df = getattr(chain, "puts", None)
+                calls[exp_date] = (
+                    [self._row_to_contract(r.to_dict(), dte) for _, r in calls_df.iterrows()]
+                    if calls_df is not None and not calls_df.empty
+                    else []
+                )
+                puts[exp_date] = (
+                    [self._row_to_contract(r.to_dict(), dte) for _, r in puts_df.iterrows()]
+                    if puts_df is not None and not puts_df.empty
+                    else []
+                )
                 
             return OptionsChain(
                 ticker=ticker,
@@ -252,8 +256,18 @@ class YFinanceOptionsProvider(OptionsDataProvider):
                 local_sess = _get_yf_session()
                 local_ticker = yf.Ticker(ticker, session=local_sess) if local_sess else yf.Ticker(ticker)
                 chain = local_ticker.option_chain(d_str)
-                exp_calls = [self._row_to_contract(r.to_dict(), dte) for _, r in chain.calls.iterrows()]
-                exp_puts = [self._row_to_contract(r.to_dict(), dte) for _, r in chain.puts.iterrows()]
+                calls_df = getattr(chain, "calls", None)
+                puts_df = getattr(chain, "puts", None)
+                exp_calls = (
+                    [self._row_to_contract(r.to_dict(), dte) for _, r in calls_df.iterrows()]
+                    if calls_df is not None and not calls_df.empty
+                    else []
+                )
+                exp_puts = (
+                    [self._row_to_contract(r.to_dict(), dte) for _, r in puts_df.iterrows()]
+                    if puts_df is not None and not puts_df.empty
+                    else []
+                )
                 return exp_dt, exp_calls, exp_puts
 
             calls: Dict[date, List[OptionContract]] = {}
