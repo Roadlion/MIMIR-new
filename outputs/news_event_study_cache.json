@@ -1,5 +1,5 @@
 {
-  "updated_at": "2026-12-19T00:55:00.760228+00:00",
+  "updated_at": "2026-12-21T10:32:41.557378+00:00",
   "events_analyzed": 30573,
   "total_buckets": 443,
   "lookup": {
@@ -11,7 +11,7 @@
       "horizon_days": 3,
       "sample_count": 47,
       "raw_mean_excess_ret": -0.008131,
-      "shrunk_weight": 0.7473,
+      "shrunk_weight": 0.7474,
       "hit_rate": 0.4161,
       "ic_tstat": -1.236
     },
@@ -72,7 +72,7 @@
       "sample_count": 20,
       "raw_mean_excess_ret": -0.008263,
       "shrunk_weight": 0.942,
-      "hit_rate": 0.453,
+      "hit_rate": 0.4531,
       "ic_tstat": -0.878
     },
     "SPY|ALL|EARNINGS_GUIDANCE|TIER2_FIN_PRESS": {
@@ -96,7 +96,7 @@
       "sample_count": 74,
       "raw_mean_excess_ret": 0.011189,
       "shrunk_weight": 1.4949,
-      "hit_rate": 0.5695,
+      "hit_rate": 0.5696,
       "ic_tstat": 2.355
     },
     "SPY|ALL|GENERAL_CORPORATE|TIER1_WIRE_FILING": {
@@ -191,7 +191,7 @@
       "horizon_days": 3,
       "sample_count": 10,
       "raw_mean_excess_ret": -0.023715,
-      "shrunk_weight": 0.6452,
+      "shrunk_weight": 0.6451,
       "hit_rate": 0.3702,
       "ic_tstat": -7.159
     },
@@ -239,7 +239,7 @@
       "horizon_days": 3,
       "sample_count": 2,
       "raw_mean_excess_ret": 0.018568,
-      "shrunk_weight": 0.9029,
+      "shrunk_weight": 0.903,
       "hit_rate": 0.4801,
       "ic_tstat": 1.305
     },
@@ -287,8 +287,8 @@
       "horizon_days": 3,
       "sample_count": 1,
       "raw_mean_excess_ret": -0.003706,
-      "shrunk_weight": 1.0244,
-      "hit_rate": 0.4763,
+      "shrunk_weight": 1.0245,
+      "hit_rate": 0.4765,
       "ic_tstat": -0.124
     },
     "XLB|ALL|EARNINGS_GUIDANCE|TIER2_FIN_PRESS": {
@@ -311,8 +311,8 @@
       "horizon_days": 3,
       "sample_count": 13,
       "raw_mean_excess_ret": -0.012446,
-      "shrunk_weight": 0.9484,
-      "hit_rate": 0.4575,
+      "shrunk_weight": 0.9485,
+      "hit_rate": 0.4576,
       "ic_tstat": -0.975
     },
     "XLB|ALL|GENERAL_CORPORATE|TIER1_WIRE_FILING": {
@@ -323,7 +323,7 @@
       "horizon_days": 3,
       "sample_count": 1,
       "raw_mean_excess_ret": -0.017396,
-      "shrunk_weight": 0.9689,
+      "shrunk_weight": 0.969,
       "hit_rate": 0.4586,
       "ic_tstat": -0.58
     },
@@ -347,8 +347,8 @@
       "horizon_days": 3,
       "sample_count": 32,
       "raw_mean_excess_ret": 0.009316,
-      "shrunk_weight": 1.3508,
-      "hit_rate": 0.56,
+      "shrunk_weight": 1.3509,
+      "hit_rate": 0.5601,
       "ic_tstat": 2.611
     },
     "XLB|ALL|MACRO_POLICY|TIER1_WIRE_FILING": {
@@ -455,7 +455,7 @@
       "horizon_days": 3,
       "sample_count": 6,
       "raw_mean_excess_ret": 0.025549,
-      "shrunk_weight": 1.0115,
+      "shrunk_weight": 1.0116,
       "hit_rate": 0.4826,
       "ic_tstat": 1.931
     },
@@ -491,7 +491,7 @@
       "horizon_days": 3,
       "sample_count": 21,
       "raw_mean_excess_ret": 0.020358,
-      "shrunk_weight": 1.3508,
+      "shrunk_weight": 1.3507,
       "hit_rate": 0.5982,
       "ic_tstat": 0.998
     },
@@ -515,8 +515,8 @@
       "horizon_days": 3,
       "sample_count": 22,
       "raw_mean_excess_ret": -0.017431,
-      "shrunk_weight": 0.7491,
-      "hit_rate": 0.4124,
+      "shrunk_weight": 0.7492,
+      "hit_rate": 0.4125,
       "ic_tstat": -1.756
     },
     "XLC|ALL|GENERAL_CORPORATE|TIER1_WIRE_FILING": {
@@ -527,8 +527,8 @@
       "horizon_days": 3,
       "sample_count": 8,
       "raw_mean_excess_ret": 0.038032,
-      "shrunk_weight": 1.2818,
-      "hit_rate": 0.5431,
+      "shrunk_weight": 1.2819,
+      "hit_rate": 0.5432,
       "ic_tstat": 1.175
     },
     "XLC|ALL|GENERAL_CORPORATE|TIER2_FIN_PRESS": {
@@ -539,7 +539,7 @@
       "horizon_days": 3,
       "sample_count": 401,
       "raw_mean_excess_ret": 0.006835,
-      "shrunk_weight": 1.3189,
+      "shrunk_weight": 1.319,
       "hit_rate": 0.5256,
       "ic_tstat": 2.559
     },
@@ -599,7 +599,7 @@
       "horizon_days": 3,
       "sample_count": 19,
       "raw_mean_excess_ret": -0.006159,
-      "shrunk_weight": 0.6067,
+      "shrunk_weight": 0.6068,
       "hit_rate": 0.3083,
       "ic_tstat": -0.948
     },
@@ -647,7 +647,7 @@
       "horizon_days": 3,
       "sample_count": 8,
       "raw_mean_excess_ret": -0.004781,
-      "shrunk_weight": 0.7973,
+      "shrunk_weight": 0.7974,
       "hit_rate": 0.3928,
       "ic_tstat": -0.862
     },
@@ -683,7 +683,7 @@
       "horizon_days": 3,
       "sample_count": 27,
       "raw_mean_excess_ret": -0.009646,
-      "shrunk_weight": 0.833,
+      "shrunk_weight": 0.8329,
       "hit_rate": 0.3946,
       "ic_tstat": -1.614
     },
@@ -707,8 +707,8 @@
       "horizon_days": 3,
       "sample_count": 1,
       "raw_mean_excess_ret": 0.118992,
-      "shrunk_weight": 1.4881,
-      "hit_rate": 0.5148,
+      "shrunk_weight": 1.488,
+      "hit_rate": 0.5149,
       "ic_tstat": 3.966
     },
     "XLE|ALL|EARNINGS_GUIDANCE|TIER2_FIN_PRESS": {
@@ -720,7 +720,7 @@
       "sample_count": 61,
       "raw_mean_excess_ret": -0.000885,
       "shrunk_weight": 0.9883,
-      "hit_rate": 0.4812,
+      "hit_rate": 0.4813,
       "ic_tstat": -0.096
     },
     "XLE|ALL|EARNINGS_GUIDANCE|TIER3_OPINION_BLOG": {
@@ -732,7 +732,7 @@
       "sample_count": 17,
       "raw_mean_excess_ret": 0.023323,
       "shrunk_weight": 1.3762,
-      "hit_rate": 0.6044,
+      "hit_rate": 0.6045,
       "ic_tstat": 1.081
     },
     "XLE|ALL|GENERAL_CORPORATE|TIER1_WIRE_FILING": {
@@ -743,8 +743,8 @@
       "horizon_days": 3,
       "sample_count": 2,
       "raw_mean_excess_ret": 0.036537,
-      "shrunk_weight": 1.022,
-      "hit_rate": 0.4786,
+      "shrunk_weight": 1.0221,
+      "hit_rate": 0.4787,
       "ic_tstat": 0.533
     },
     "XLE|ALL|GENERAL_CORPORATE|TIER2_FIN_PRESS": {
@@ -791,7 +791,7 @@
       "horizon_days": 3,
       "sample_count": 15,
       "raw_mean_excess_ret": 0.001316,
-      "shrunk_weight": 1.0501,
+      "shrunk_weight": 1.05,
       "hit_rate": 0.5239,
       "ic_tstat": 0.176
     },
@@ -875,7 +875,7 @@
       "horizon_days": 3,
       "sample_count": 5,
       "raw_mean_excess_ret": 0.016593,
-      "shrunk_weight": 0.9391,
+      "shrunk_weight": 0.9393,
       "hit_rate": 0.4987,
       "ic_tstat": 2.63
     },
@@ -911,7 +911,7 @@
       "horizon_days": 3,
       "sample_count": 17,
       "raw_mean_excess_ret": -0.003985,
-      "shrunk_weight": 1.0854,
+      "shrunk_weight": 1.0853,
       "hit_rate": 0.5361,
       "ic_tstat": -0.854
     },
@@ -936,7 +936,7 @@
       "sample_count": 5,
       "raw_mean_excess_ret": -0.019146,
       "shrunk_weight": 1.0419,
-      "hit_rate": 0.4795,
+      "hit_rate": 0.4796,
       "ic_tstat": -1.76
     },
     "XLF|ALL|EARNINGS_GUIDANCE|TIER2_FIN_PRESS": {
@@ -948,7 +948,7 @@
       "sample_count": 199,
       "raw_mean_excess_ret": -0.001018,
       "shrunk_weight": 0.9522,
-      "hit_rate": 0.4615,
+      "hit_rate": 0.4616,
       "ic_tstat": -0.372
     },
     "XLF|ALL|EARNINGS_GUIDANCE|TIER3_OPINION_BLOG": {
@@ -959,8 +959,8 @@
       "horizon_days": 3,
       "sample_count": 51,
       "raw_mean_excess_ret": 0.001022,
-      "shrunk_weight": 1.0779,
-      "hit_rate": 0.5445,
+      "shrunk_weight": 1.078,
+      "hit_rate": 0.5446,
       "ic_tstat": 0.266
     },
     "XLF|ALL|GENERAL_CORPORATE|TIER1_WIRE_FILING": {
@@ -971,8 +971,8 @@
       "horizon_days": 3,
       "sample_count": 23,
       "raw_mean_excess_ret": -0.010261,
-      "shrunk_weight": 0.7423,
-      "hit_rate": 0.415,
+      "shrunk_weight": 0.7424,
+      "hit_rate": 0.4151,
       "ic_tstat": -2.695
     },
     "XLF|ALL|GENERAL_CORPORATE|TIER2_FIN_PRESS": {
@@ -995,7 +995,7 @@
       "horizon_days": 3,
       "sample_count": 53,
       "raw_mean_excess_ret": 0.000745,
-      "shrunk_weight": 1.0105,
+      "shrunk_weight": 1.0106,
       "hit_rate": 0.499,
       "ic_tstat": 0.207
     },
@@ -1115,7 +1115,7 @@
       "horizon_days": 3,
       "sample_count": 3,
       "raw_mean_excess_ret": 0.012582,
-      "shrunk_weight": 0.8827,
+      "shrunk_weight": 0.8828,
       "hit_rate": 0.4272,
       "ic_tstat": 0.558
     },
@@ -1187,8 +1187,8 @@
       "horizon_days": 3,
       "sample_count": 5,
       "raw_mean_excess_ret": 0.002758,
-      "shrunk_weight": 1.0262,
-      "hit_rate": 0.4795,
+      "shrunk_weight": 1.0263,
+      "hit_rate": 0.4796,
       "ic_tstat": 0.029
     },
     "XLI|ALL|EARNINGS_GUIDANCE|TIER2_FIN_PRESS": {
@@ -1198,10 +1198,10 @@
       "source_tier": "TIER2_FIN_PRESS",
       "horizon_days": 3,
       "sample_count": 232,
-      "raw_mean_excess_ret": 0.007328,
-      "shrunk_weight": 1.1691,
-      "hit_rate": 0.4918,
-      "ic_tstat": 1.412
+      "raw_mean_excess_ret": 0.007443,
+      "shrunk_weight": 1.1792,
+      "hit_rate": 0.4957,
+      "ic_tstat": 1.435
     },
     "XLI|ALL|EARNINGS_GUIDANCE|TIER3_OPINION_BLOG": {
       "sector_etf": "XLI",
@@ -1212,7 +1212,7 @@
       "sample_count": 43,
       "raw_mean_excess_ret": -0.003709,
       "shrunk_weight": 0.954,
-      "hit_rate": 0.4615,
+      "hit_rate": 0.4616,
       "ic_tstat": -0.322
     },
     "XLI|ALL|GENERAL_CORPORATE|TIER1_WIRE_FILING": {
@@ -1223,7 +1223,7 @@
       "horizon_days": 3,
       "sample_count": 8,
       "raw_mean_excess_ret": -0.05534,
-      "shrunk_weight": 0.5307,
+      "shrunk_weight": 0.5308,
       "hit_rate": 0.4219,
       "ic_tstat": -1.875
     },
@@ -1235,7 +1235,7 @@
       "horizon_days": 3,
       "sample_count": 624,
       "raw_mean_excess_ret": 0.004131,
-      "shrunk_weight": 1.123,
+      "shrunk_weight": 1.1231,
       "hit_rate": 0.4929,
       "ic_tstat": 1.846
     },
@@ -1247,7 +1247,7 @@
       "horizon_days": 3,
       "sample_count": 49,
       "raw_mean_excess_ret": 0.005913,
-      "shrunk_weight": 1.105,
+      "shrunk_weight": 1.1051,
       "hit_rate": 0.5125,
       "ic_tstat": 1.074
     },
@@ -1319,7 +1319,7 @@
       "horizon_days": 3,
       "sample_count": 4,
       "raw_mean_excess_ret": -0.063247,
-      "shrunk_weight": 0.8658,
+      "shrunk_weight": 0.8659,
       "hit_rate": 0.4771,
       "ic_tstat": -1.209
     },
@@ -1331,7 +1331,7 @@
       "horizon_days": 3,
       "sample_count": 3,
       "raw_mean_excess_ret": 0.059933,
-      "shrunk_weight": 1.1192,
+      "shrunk_weight": 1.1191,
       "hit_rate": 0.5092,
       "ic_tstat": 1.309
     },
@@ -1366,10 +1366,10 @@
       "source_tier": "TIER3_OPINION_BLOG",
       "horizon_days": 3,
       "sample_count": 155,
-      "raw_mean_excess_ret": 0.011819,
-      "shrunk_weight": 1.4283,
+      "raw_mean_excess_ret": 0.011855,
+      "shrunk_weight": 1.4297,
       "hit_rate": 0.5109,
-      "ic_tstat": 2.607
+      "ic_tstat": 2.616
     },
     "XLK|ALL|CAPITAL_RETURN_BUYBACK|TIER2_FIN_PRESS": {
       "sector_etf": "XLK",
@@ -1414,10 +1414,10 @@
       "source_tier": "TIER2_FIN_PRESS",
       "horizon_days": 3,
       "sample_count": 1197,
-      "raw_mean_excess_ret": 0.008222,
-      "shrunk_weight": 1.4184,
+      "raw_mean_excess_ret": 0.008218,
+      "shrunk_weight": 1.4182,
       "hit_rate": 0.5495,
-      "ic_tstat": 5.044
+      "ic_tstat": 5.042
     },
     "XLK|ALL|CONTRACT_PARTNERSHIP|TIER3_OPINION_BLOG": {
       "sector_etf": "XLK",
@@ -1450,10 +1450,10 @@
       "source_tier": "TIER2_FIN_PRESS",
       "horizon_days": 3,
       "sample_count": 3875,
-      "raw_mean_excess_ret": 0.007108,
-      "shrunk_weight": 1.2955,
+      "raw_mean_excess_ret": 0.007093,
+      "shrunk_weight": 1.2949,
       "hit_rate": 0.4873,
-      "ic_tstat": 7.554
+      "ic_tstat": 7.537
     },
     "XLK|ALL|EARNINGS_GUIDANCE|TIER3_OPINION_BLOG": {
       "sector_etf": "XLK",
@@ -1486,10 +1486,10 @@
       "source_tier": "TIER2_FIN_PRESS",
       "horizon_days": 3,
       "sample_count": 6483,
-      "raw_mean_excess_ret": 0.003336,
-      "shrunk_weight": 1.1082,
+      "raw_mean_excess_ret": 0.003339,
+      "shrunk_weight": 1.1083,
       "hit_rate": 0.4686,
-      "ic_tstat": 4.824
+      "ic_tstat": 4.829
     },
     "XLK|ALL|GENERAL_CORPORATE|TIER3_OPINION_BLOG": {
       "sector_etf": "XLK",
@@ -1498,10 +1498,10 @@
       "source_tier": "TIER3_OPINION_BLOG",
       "horizon_days": 3,
       "sample_count": 1685,
-      "raw_mean_excess_ret": 0.002858,
-      "shrunk_weight": 1.1185,
+      "raw_mean_excess_ret": 0.002863,
+      "shrunk_weight": 1.1187,
       "hit_rate": 0.4947,
-      "ic_tstat": 2.543
+      "ic_tstat": 2.547
     },
     "XLK|ALL|MACRO_POLICY|TIER1_WIRE_FILING": {
       "sector_etf": "XLK",
@@ -1558,10 +1558,10 @@
       "source_tier": "TIER2_FIN_PRESS",
       "horizon_days": 3,
       "sample_count": 1654,
-      "raw_mean_excess_ret": 0.003998,
-      "shrunk_weight": 1.1689,
+      "raw_mean_excess_ret": 0.003994,
+      "shrunk_weight": 1.1688,
       "hit_rate": 0.4955,
-      "ic_tstat": 2.936
+      "ic_tstat": 2.933
     },
     "XLK|ALL|M_AND_A|TIER3_OPINION_BLOG": {
       "sector_etf": "XLK",
@@ -1582,10 +1582,10 @@
       "source_tier": "TIER2_FIN_PRESS",
       "horizon_days": 3,
       "sample_count": 518,
-      "raw_mean_excess_ret": -0.019408,
+      "raw_mean_excess_ret": -0.019407,
       "shrunk_weight": 0.15,
       "hit_rate": 0.2754,
-      "ic_tstat": -7.919
+      "ic_tstat": -7.92
     },
     "XLK|ALL|REGULATORY_FDA|TIER2_FIN_PRESS": {
       "sector_etf": "XLK",
@@ -1597,7 +1597,7 @@
       "raw_mean_excess_ret": 0.002363,
       "shrunk_weight": 1.0562,
       "hit_rate": 0.5114,
-      "ic_tstat": 0.974
+      "ic_tstat": 0.975
     },
     "XLK|ALL|REGULATORY_FDA|TIER3_OPINION_BLOG": {
       "sector_etf": "XLK",
@@ -1618,7 +1618,7 @@
       "source_tier": "TIER1_WIRE_FILING",
       "horizon_days": 3,
       "sample_count": 255,
-      "raw_mean_excess_ret": -0.008896,
+      "raw_mean_excess_ret": -0.008897,
       "shrunk_weight": 0.6049,
       "hit_rate": 0.4723,
       "ic_tstat": -2.639
@@ -1643,7 +1643,7 @@
       "horizon_days": 3,
       "sample_count": 4,
       "raw_mean_excess_ret": 0.002115,
-      "shrunk_weight": 0.9385,
+      "shrunk_weight": 0.9386,
       "hit_rate": 0.4815,
       "ic_tstat": 0.564
     },
@@ -1679,7 +1679,7 @@
       "horizon_days": 3,
       "sample_count": 5,
       "raw_mean_excess_ret": -0.023405,
-      "shrunk_weight": 1.0569,
+      "shrunk_weight": 1.0568,
       "hit_rate": 0.5172,
       "ic_tstat": -0.902
     },
@@ -1691,8 +1691,8 @@
       "horizon_days": 3,
       "sample_count": 3,
       "raw_mean_excess_ret": -0.007928,
-      "shrunk_weight": 1.0385,
-      "hit_rate": 0.478,
+      "shrunk_weight": 1.0386,
+      "hit_rate": 0.4781,
       "ic_tstat": -0.76
     },
     "XLP|ALL|EARNINGS_GUIDANCE|TIER2_FIN_PRESS": {
@@ -1716,7 +1716,7 @@
       "sample_count": 15,
       "raw_mean_excess_ret": 0.010244,
       "shrunk_weight": 1.1686,
-      "hit_rate": 0.5096,
+      "hit_rate": 0.5097,
       "ic_tstat": 1.142
     },
     "XLP|ALL|GENERAL_CORPORATE|TIER1_WIRE_FILING": {
@@ -1727,8 +1727,8 @@
       "horizon_days": 3,
       "sample_count": 6,
       "raw_mean_excess_ret": -0.024173,
-      "shrunk_weight": 0.8417,
-      "hit_rate": 0.4168,
+      "shrunk_weight": 0.8418,
+      "hit_rate": 0.4169,
       "ic_tstat": -1.296
     },
     "XLP|ALL|GENERAL_CORPORATE|TIER2_FIN_PRESS": {
@@ -1835,7 +1835,7 @@
       "horizon_days": 3,
       "sample_count": 5,
       "raw_mean_excess_ret": -0.003592,
-      "shrunk_weight": 1.0285,
+      "shrunk_weight": 1.0286,
       "hit_rate": 0.4612,
       "ic_tstat": -1.449
     },
@@ -1859,7 +1859,7 @@
       "horizon_days": 3,
       "sample_count": 4,
       "raw_mean_excess_ret": 0.003758,
-      "shrunk_weight": 0.8543,
+      "shrunk_weight": 0.8544,
       "hit_rate": 0.4125,
       "ic_tstat": 0.62
     },
@@ -1907,8 +1907,8 @@
       "horizon_days": 3,
       "sample_count": 30,
       "raw_mean_excess_ret": -0.009558,
-      "shrunk_weight": 0.8616,
-      "hit_rate": 0.407,
+      "shrunk_weight": 0.8617,
+      "hit_rate": 0.4071,
       "ic_tstat": -0.666
     },
     "XLRE|ALL|EARNINGS_GUIDANCE|TIER3_OPINION_BLOG": {
@@ -1919,8 +1919,8 @@
       "horizon_days": 3,
       "sample_count": 15,
       "raw_mean_excess_ret": 0.010543,
-      "shrunk_weight": 1.2756,
-      "hit_rate": 0.5846,
+      "shrunk_weight": 1.2757,
+      "hit_rate": 0.5847,
       "ic_tstat": 1.249
     },
     "XLRE|ALL|GENERAL_CORPORATE|TIER2_FIN_PRESS": {
@@ -1930,10 +1930,10 @@
       "source_tier": "TIER2_FIN_PRESS",
       "horizon_days": 3,
       "sample_count": 95,
-      "raw_mean_excess_ret": -0.00066,
-      "shrunk_weight": 0.8994,
-      "hit_rate": 0.416,
-      "ic_tstat": -0.19
+      "raw_mean_excess_ret": -0.000571,
+      "shrunk_weight": 0.91,
+      "hit_rate": 0.4244,
+      "ic_tstat": -0.164
     },
     "XLRE|ALL|GENERAL_CORPORATE|TIER3_OPINION_BLOG": {
       "sector_etf": "XLRE",
@@ -1943,8 +1943,8 @@
       "horizon_days": 3,
       "sample_count": 25,
       "raw_mean_excess_ret": -0.007519,
-      "shrunk_weight": 0.9062,
-      "hit_rate": 0.4584,
+      "shrunk_weight": 0.9063,
+      "hit_rate": 0.4585,
       "ic_tstat": -1.021
     },
     "XLRE|ALL|MACRO_POLICY|TIER2_FIN_PRESS": {
@@ -2027,7 +2027,7 @@
       "horizon_days": 3,
       "sample_count": 5,
       "raw_mean_excess_ret": 0.014169,
-      "shrunk_weight": 0.9214,
+      "shrunk_weight": 0.9216,
       "hit_rate": 0.4987,
       "ic_tstat": 3.659
     },
@@ -2039,7 +2039,7 @@
       "horizon_days": 3,
       "sample_count": 2,
       "raw_mean_excess_ret": -0.00301,
-      "shrunk_weight": 0.8031,
+      "shrunk_weight": 0.8032,
       "hit_rate": 0.406,
       "ic_tstat": -1.0
     },
@@ -2064,7 +2064,7 @@
       "sample_count": 24,
       "raw_mean_excess_ret": 0.00117,
       "shrunk_weight": 1.0309,
-      "hit_rate": 0.4976,
+      "hit_rate": 0.4977,
       "ic_tstat": 0.252
     },
     "XLU|ALL|EARNINGS_GUIDANCE|TIER3_OPINION_BLOG": {
@@ -2075,8 +2075,8 @@
       "horizon_days": 3,
       "sample_count": 4,
       "raw_mean_excess_ret": 0.016331,
-      "shrunk_weight": 1.3112,
-      "hit_rate": 0.565,
+      "shrunk_weight": 1.3113,
+      "hit_rate": 0.5651,
       "ic_tstat": 1.712
     },
     "XLU|ALL|GENERAL_CORPORATE|TIER1_WIRE_FILING": {
@@ -2087,8 +2087,8 @@
       "horizon_days": 3,
       "sample_count": 3,
       "raw_mean_excess_ret": -0.021184,
-      "shrunk_weight": 0.9121,
-      "hit_rate": 0.4258,
+      "shrunk_weight": 0.9122,
+      "hit_rate": 0.4259,
       "ic_tstat": -1.201
     },
     "XLU|ALL|GENERAL_CORPORATE|TIER2_FIN_PRESS": {
@@ -2099,7 +2099,7 @@
       "horizon_days": 3,
       "sample_count": 93,
       "raw_mean_excess_ret": -0.012264,
-      "shrunk_weight": 0.5394,
+      "shrunk_weight": 0.5395,
       "hit_rate": 0.4485,
       "ic_tstat": -3.122
     },
@@ -2147,7 +2147,7 @@
       "horizon_days": 3,
       "sample_count": 6,
       "raw_mean_excess_ret": -0.005467,
-      "shrunk_weight": 0.9688,
+      "shrunk_weight": 0.9687,
       "hit_rate": 0.4502,
       "ic_tstat": -1.119
     },
@@ -2207,8 +2207,8 @@
       "horizon_days": 3,
       "sample_count": 1,
       "raw_mean_excess_ret": -0.003618,
-      "shrunk_weight": 1.0244,
-      "hit_rate": 0.4763,
+      "shrunk_weight": 1.0245,
+      "hit_rate": 0.4765,
       "ic_tstat": -0.121
     },
     "XLV|ALL|EARNINGS_GUIDANCE|TIER2_FIN_PRESS": {
@@ -2232,7 +2232,7 @@
       "sample_count": 33,
       "raw_mean_excess_ret": 0.02502,
       "shrunk_weight": 1.645,
-      "hit_rate": 0.5756,
+      "hit_rate": 0.5757,
       "ic_tstat": 1.863
     },
     "XLV|ALL|GENERAL_CORPORATE|TIER1_WIRE_FILING": {
@@ -2243,8 +2243,8 @@
       "horizon_days": 3,
       "sample_count": 5,
       "raw_mean_excess_ret": 0.003546,
-      "shrunk_weight": 1.061,
-      "hit_rate": 0.5307,
+      "shrunk_weight": 1.0611,
+      "hit_rate": 0.5308,
       "ic_tstat": 0.279
     },
     "XLV|ALL|GENERAL_CORPORATE|TIER2_FIN_PRESS": {
@@ -2255,7 +2255,7 @@
       "horizon_days": 3,
       "sample_count": 349,
       "raw_mean_excess_ret": 0.00578,
-      "shrunk_weight": 1.2052,
+      "shrunk_weight": 1.2053,
       "hit_rate": 0.5212,
       "ic_tstat": 1.846
     },
@@ -2267,7 +2267,7 @@
       "horizon_days": 3,
       "sample_count": 47,
       "raw_mean_excess_ret": 0.014207,
-      "shrunk_weight": 1.2817,
+      "shrunk_weight": 1.2818,
       "hit_rate": 0.5267,
       "ic_tstat": 1.402
     },
@@ -2291,7 +2291,7 @@
       "horizon_days": 3,
       "sample_count": 3,
       "raw_mean_excess_ret": -0.004186,
-      "shrunk_weight": 1.0186,
+      "shrunk_weight": 1.0185,
       "hit_rate": 0.4985,
       "ic_tstat": -0.405
     },
@@ -2303,7 +2303,7 @@
       "horizon_days": 3,
       "sample_count": 56,
       "raw_mean_excess_ret": 0.012545,
-      "shrunk_weight": 1.1806,
+      "shrunk_weight": 1.1805,
       "hit_rate": 0.5056,
       "ic_tstat": 1.031
     },
@@ -2375,7 +2375,7 @@
       "horizon_days": 3,
       "sample_count": 2,
       "raw_mean_excess_ret": -0.074048,
-      "shrunk_weight": 0.7395,
+      "shrunk_weight": 0.7394,
       "hit_rate": 0.454,
       "ic_tstat": -1.618
     },
@@ -2399,7 +2399,7 @@
       "horizon_days": 3,
       "sample_count": 10,
       "raw_mean_excess_ret": 0.010571,
-      "shrunk_weight": 1.0061,
+      "shrunk_weight": 1.0062,
       "hit_rate": 0.5132,
       "ic_tstat": 1.08
     },
@@ -2459,8 +2459,8 @@
       "horizon_days": 3,
       "sample_count": 6,
       "raw_mean_excess_ret": 0.010616,
-      "shrunk_weight": 1.0998,
-      "hit_rate": 0.5285,
+      "shrunk_weight": 1.0999,
+      "hit_rate": 0.5287,
       "ic_tstat": 0.518
     },
     "XLY|ALL|EARNINGS_GUIDANCE|TIER2_FIN_PRESS": {
@@ -2483,8 +2483,8 @@
       "horizon_days": 3,
       "sample_count": 39,
       "raw_mean_excess_ret": -0.01073,
-      "shrunk_weight": 0.9396,
-      "hit_rate": 0.506,
+      "shrunk_weight": 0.9397,
+      "hit_rate": 0.5061,
       "ic_tstat": -0.958
     },
     "XLY|ALL|GENERAL_CORPORATE|TIER1_WIRE_FILING": {
@@ -2495,8 +2495,8 @@
       "horizon_days": 3,
       "sample_count": 22,
       "raw_mean_excess_ret": -0.001815,
-      "shrunk_weight": 0.9644,
-      "hit_rate": 0.4664,
+      "shrunk_weight": 0.9645,
+      "hit_rate": 0.4665,
       "ic_tstat": -0.154
     },
     "XLY|ALL|GENERAL_CORPORATE|TIER2_FIN_PRESS": {
@@ -2519,8 +2519,8 @@
       "horizon_days": 3,
       "sample_count": 53,
       "raw_mean_excess_ret": -0.000881,
-      "shrunk_weight": 1.0316,
-      "hit_rate": 0.5246,
+      "shrunk_weight": 1.0317,
+      "hit_rate": 0.5247,
       "ic_tstat": -0.123
     },
     "XLY|ALL|MACRO_POLICY|TIER1_WIRE_FILING": {
@@ -2567,7 +2567,7 @@
       "horizon_days": 3,
       "sample_count": 3,
       "raw_mean_excess_ret": -0.046544,
-      "shrunk_weight": 0.816,
+      "shrunk_weight": 0.8159,
       "hit_rate": 0.427,
       "ic_tstat": -2.708
     },
@@ -2591,7 +2591,7 @@
       "horizon_days": 3,
       "sample_count": 7,
       "raw_mean_excess_ret": -0.03379,
-      "shrunk_weight": 0.7381,
+      "shrunk_weight": 0.738,
       "hit_rate": 0.4049,
       "ic_tstat": -1.704
     },
@@ -2747,7 +2747,7 @@
       "horizon_days": 3,
       "sample_count": 2,
       "raw_mean_excess_ret": 0.00571,
-      "shrunk_weight": 1.0123,
+      "shrunk_weight": 1.0124,
       "hit_rate": 0.5032,
       "ic_tstat": 0.802
     },
@@ -2831,7 +2831,7 @@
       "horizon_days": 3,
       "sample_count": 2,
       "raw_mean_excess_ret": 0.005845,
-      "shrunk_weight": 0.9174,
+      "shrunk_weight": 0.9175,
       "hit_rate": 0.4283,
       "ic_tstat": 0.806
     },
@@ -2891,7 +2891,7 @@
       "horizon_days": 3,
       "sample_count": 1,
       "raw_mean_excess_ret": 0.008202,
-      "shrunk_weight": 1.1002,
+      "shrunk_weight": 1.1001,
       "hit_rate": 0.5789,
       "ic_tstat": 0.273
     },
@@ -2903,7 +2903,7 @@
       "horizon_days": 3,
       "sample_count": 2,
       "raw_mean_excess_ret": 0.018568,
-      "shrunk_weight": 0.9859,
+      "shrunk_weight": 0.986,
       "hit_rate": 0.5186,
       "ic_tstat": 1.305
     },
@@ -2951,8 +2951,8 @@
       "horizon_days": 3,
       "sample_count": 1,
       "raw_mean_excess_ret": -0.003706,
-      "shrunk_weight": 0.9991,
-      "hit_rate": 0.458,
+      "shrunk_weight": 0.9992,
+      "hit_rate": 0.4581,
       "ic_tstat": -0.124
     },
     "XLB|BASIC_MATERIALS|EARNINGS_GUIDANCE|TIER2_FIN_PRESS": {
@@ -2987,8 +2987,8 @@
       "horizon_days": 3,
       "sample_count": 1,
       "raw_mean_excess_ret": -0.017396,
-      "shrunk_weight": 0.9402,
-      "hit_rate": 0.4409,
+      "shrunk_weight": 0.9403,
+      "hit_rate": 0.441,
       "ic_tstat": -0.58
     },
     "XLB|BASIC_MATERIALS|GENERAL_CORPORATE|TIER2_FIN_PRESS": {
@@ -3119,7 +3119,7 @@
       "horizon_days": 3,
       "sample_count": 6,
       "raw_mean_excess_ret": 0.025549,
-      "shrunk_weight": 1.2151,
+      "shrunk_weight": 1.2152,
       "hit_rate": 0.5183,
       "ic_tstat": 1.931
     },
@@ -3180,7 +3180,7 @@
       "sample_count": 22,
       "raw_mean_excess_ret": -0.017431,
       "shrunk_weight": 0.5137,
-      "hit_rate": 0.3683,
+      "hit_rate": 0.3684,
       "ic_tstat": -1.756
     },
     "XLC|COMMUNICATION_SERVICES|GENERAL_CORPORATE|TIER1_WIRE_FILING": {
@@ -3191,7 +3191,7 @@
       "horizon_days": 3,
       "sample_count": 8,
       "raw_mean_excess_ret": 0.038032,
-      "shrunk_weight": 1.4757,
+      "shrunk_weight": 1.4758,
       "hit_rate": 0.5933,
       "ic_tstat": 1.175
     },
@@ -3216,7 +3216,7 @@
       "sample_count": 26,
       "raw_mean_excess_ret": 0.008574,
       "shrunk_weight": 1.0787,
-      "hit_rate": 0.4944,
+      "hit_rate": 0.4945,
       "ic_tstat": 0.683
     },
     "XLC|COMMUNICATION_SERVICES|MACRO_POLICY|TIER2_FIN_PRESS": {
@@ -3300,7 +3300,7 @@
       "sample_count": 12,
       "raw_mean_excess_ret": 0.004064,
       "shrunk_weight": 0.8028,
-      "hit_rate": 0.336,
+      "hit_rate": 0.3361,
       "ic_tstat": 0.421
     },
     "XLE|ENERGY|ANALYST_RATING|TIER3_OPINION_BLOG": {
@@ -3311,7 +3311,7 @@
       "horizon_days": 3,
       "sample_count": 8,
       "raw_mean_excess_ret": -0.004781,
-      "shrunk_weight": 0.7562,
+      "shrunk_weight": 0.7563,
       "hit_rate": 0.3582,
       "ic_tstat": -0.862
     },
@@ -3335,7 +3335,7 @@
       "horizon_days": 3,
       "sample_count": 2,
       "raw_mean_excess_ret": -0.026453,
-      "shrunk_weight": 0.8389,
+      "shrunk_weight": 0.839,
       "hit_rate": 0.3339,
       "ic_tstat": -7.203
     },
@@ -3372,7 +3372,7 @@
       "sample_count": 1,
       "raw_mean_excess_ret": 0.118992,
       "shrunk_weight": 1.6926,
-      "hit_rate": 0.5335,
+      "hit_rate": 0.5336,
       "ic_tstat": 3.966
     },
     "XLE|ENERGY|EARNINGS_GUIDANCE|TIER2_FIN_PRESS": {
@@ -3407,7 +3407,7 @@
       "horizon_days": 3,
       "sample_count": 2,
       "raw_mean_excess_ret": 0.036537,
-      "shrunk_weight": 1.0456,
+      "shrunk_weight": 1.0457,
       "hit_rate": 0.4802,
       "ic_tstat": 0.533
     },
@@ -3491,8 +3491,8 @@
       "horizon_days": 3,
       "sample_count": 3,
       "raw_mean_excess_ret": 0.001464,
-      "shrunk_weight": 1.1779,
-      "hit_rate": 0.5445,
+      "shrunk_weight": 1.178,
+      "hit_rate": 0.5446,
       "ic_tstat": 1.922
     },
     "XLE|ENERGY|SEC_8K_MATERIAL|TIER1_WIRE_FILING": {
@@ -3539,7 +3539,7 @@
       "horizon_days": 3,
       "sample_count": 5,
       "raw_mean_excess_ret": 0.016593,
-      "shrunk_weight": 1.1302,
+      "shrunk_weight": 1.1304,
       "hit_rate": 0.5489,
       "ic_tstat": 2.63
     },
@@ -3600,7 +3600,7 @@
       "sample_count": 5,
       "raw_mean_excess_ret": -0.019146,
       "shrunk_weight": 0.9166,
-      "hit_rate": 0.4662,
+      "hit_rate": 0.4663,
       "ic_tstat": -1.76
     },
     "XLF|FINANCIAL_SERVICES|EARNINGS_GUIDANCE|TIER2_FIN_PRESS": {
@@ -3635,8 +3635,8 @@
       "horizon_days": 3,
       "sample_count": 23,
       "raw_mean_excess_ret": -0.010261,
-      "shrunk_weight": 0.5631,
-      "hit_rate": 0.3828,
+      "shrunk_weight": 0.5632,
+      "hit_rate": 0.3829,
       "ic_tstat": -2.695
     },
     "XLF|FINANCIAL_SERVICES|GENERAL_CORPORATE|TIER2_FIN_PRESS": {
@@ -3719,7 +3719,7 @@
       "horizon_days": 3,
       "sample_count": 8,
       "raw_mean_excess_ret": -0.002854,
-      "shrunk_weight": 0.9278,
+      "shrunk_weight": 0.9277,
       "hit_rate": 0.4343,
       "ic_tstat": -0.663
     },
@@ -3851,8 +3851,8 @@
       "horizon_days": 3,
       "sample_count": 5,
       "raw_mean_excess_ret": 0.002758,
-      "shrunk_weight": 1.0059,
-      "hit_rate": 0.4662,
+      "shrunk_weight": 1.006,
+      "hit_rate": 0.4663,
       "ic_tstat": 0.029
     },
     "XLI|INDUSTRIALS|EARNINGS_GUIDANCE|TIER2_FIN_PRESS": {
@@ -3862,10 +3862,10 @@
       "source_tier": "TIER2_FIN_PRESS",
       "horizon_days": 3,
       "sample_count": 232,
-      "raw_mean_excess_ret": 0.007328,
-      "shrunk_weight": 1.1706,
-      "hit_rate": 0.4914,
-      "ic_tstat": 1.412
+      "raw_mean_excess_ret": 0.007443,
+      "shrunk_weight": 1.1815,
+      "hit_rate": 0.4957,
+      "ic_tstat": 1.435
     },
     "XLI|INDUSTRIALS|EARNINGS_GUIDANCE|TIER3_OPINION_BLOG": {
       "sector_etf": "XLI",
@@ -3875,7 +3875,7 @@
       "horizon_days": 3,
       "sample_count": 43,
       "raw_mean_excess_ret": -0.003709,
-      "shrunk_weight": 0.9184,
+      "shrunk_weight": 0.9185,
       "hit_rate": 0.4491,
       "ic_tstat": -0.322
     },
@@ -3888,7 +3888,7 @@
       "sample_count": 8,
       "raw_mean_excess_ret": -0.05534,
       "shrunk_weight": 0.2468,
-      "hit_rate": 0.3802,
+      "hit_rate": 0.3803,
       "ic_tstat": -1.875
     },
     "XLI|INDUSTRIALS|GENERAL_CORPORATE|TIER2_FIN_PRESS": {
@@ -4030,10 +4030,10 @@
       "source_tier": "TIER3_OPINION_BLOG",
       "horizon_days": 3,
       "sample_count": 155,
-      "raw_mean_excess_ret": 0.011819,
-      "shrunk_weight": 1.5281,
+      "raw_mean_excess_ret": 0.011855,
+      "shrunk_weight": 1.5296,
       "hit_rate": 0.521,
-      "ic_tstat": 2.607
+      "ic_tstat": 2.616
     },
     "XLK|TECHNOLOGY|CAPITAL_RETURN_BUYBACK|TIER2_FIN_PRESS": {
       "sector_etf": "XLK",
@@ -4078,10 +4078,10 @@
       "source_tier": "TIER2_FIN_PRESS",
       "horizon_days": 3,
       "sample_count": 1197,
-      "raw_mean_excess_ret": 0.008222,
-      "shrunk_weight": 1.4194,
+      "raw_mean_excess_ret": 0.008218,
+      "shrunk_weight": 1.4192,
       "hit_rate": 0.5497,
-      "ic_tstat": 5.044
+      "ic_tstat": 5.042
     },
     "XLK|TECHNOLOGY|CONTRACT_PARTNERSHIP|TIER3_OPINION_BLOG": {
       "sector_etf": "XLK",
@@ -4114,10 +4114,10 @@
       "source_tier": "TIER2_FIN_PRESS",
       "horizon_days": 3,
       "sample_count": 3875,
-      "raw_mean_excess_ret": 0.007108,
-      "shrunk_weight": 1.2956,
+      "raw_mean_excess_ret": 0.007093,
+      "shrunk_weight": 1.295,
       "hit_rate": 0.4872,
-      "ic_tstat": 7.554
+      "ic_tstat": 7.537
     },
     "XLK|TECHNOLOGY|EARNINGS_GUIDANCE|TIER3_OPINION_BLOG": {
       "sector_etf": "XLK",
@@ -4150,10 +4150,10 @@
       "source_tier": "TIER2_FIN_PRESS",
       "horizon_days": 3,
       "sample_count": 6483,
-      "raw_mean_excess_ret": 0.003336,
-      "shrunk_weight": 1.1083,
+      "raw_mean_excess_ret": 0.003339,
+      "shrunk_weight": 1.1084,
       "hit_rate": 0.4686,
-      "ic_tstat": 4.824
+      "ic_tstat": 4.829
     },
     "XLK|TECHNOLOGY|GENERAL_CORPORATE|TIER3_OPINION_BLOG": {
       "sector_etf": "XLK",
@@ -4162,10 +4162,10 @@
       "source_tier": "TIER3_OPINION_BLOG",
       "horizon_days": 3,
       "sample_count": 1685,
-      "raw_mean_excess_ret": 0.002858,
-      "shrunk_weight": 1.119,
+      "raw_mean_excess_ret": 0.002863,
+      "shrunk_weight": 1.1192,
       "hit_rate": 0.495,
-      "ic_tstat": 2.543
+      "ic_tstat": 2.547
     },
     "XLK|TECHNOLOGY|MACRO_POLICY|TIER1_WIRE_FILING": {
       "sector_etf": "XLK",
@@ -4222,10 +4222,10 @@
       "source_tier": "TIER2_FIN_PRESS",
       "horizon_days": 3,
       "sample_count": 1654,
-      "raw_mean_excess_ret": 0.003998,
-      "shrunk_weight": 1.1698,
+      "raw_mean_excess_ret": 0.003994,
+      "shrunk_weight": 1.1697,
       "hit_rate": 0.4958,
-      "ic_tstat": 2.936
+      "ic_tstat": 2.933
     },
     "XLK|TECHNOLOGY|M_AND_A|TIER3_OPINION_BLOG": {
       "sector_etf": "XLK",
@@ -4246,10 +4246,10 @@
       "source_tier": "TIER2_FIN_PRESS",
       "horizon_days": 3,
       "sample_count": 518,
-      "raw_mean_excess_ret": -0.019408,
+      "raw_mean_excess_ret": -0.019407,
       "shrunk_weight": 0.15,
       "hit_rate": 0.2742,
-      "ic_tstat": -7.919
+      "ic_tstat": -7.92
     },
     "XLK|TECHNOLOGY|REGULATORY_FDA|TIER2_FIN_PRESS": {
       "sector_etf": "XLK",
@@ -4261,7 +4261,7 @@
       "raw_mean_excess_ret": 0.002363,
       "shrunk_weight": 1.054,
       "hit_rate": 0.5113,
-      "ic_tstat": 0.974
+      "ic_tstat": 0.975
     },
     "XLK|TECHNOLOGY|REGULATORY_FDA|TIER3_OPINION_BLOG": {
       "sector_etf": "XLK",
@@ -4282,7 +4282,7 @@
       "source_tier": "TIER1_WIRE_FILING",
       "horizon_days": 3,
       "sample_count": 255,
-      "raw_mean_excess_ret": -0.008896,
+      "raw_mean_excess_ret": -0.008897,
       "shrunk_weight": 0.5781,
       "hit_rate": 0.4707,
       "ic_tstat": -2.639
@@ -4307,7 +4307,7 @@
       "horizon_days": 3,
       "sample_count": 4,
       "raw_mean_excess_ret": 0.002115,
-      "shrunk_weight": 0.9912,
+      "shrunk_weight": 0.9913,
       "hit_rate": 0.5185,
       "ic_tstat": 0.564
     },
@@ -4319,7 +4319,7 @@
       "horizon_days": 3,
       "sample_count": 1,
       "raw_mean_excess_ret": -0.005202,
-      "shrunk_weight": 0.843,
+      "shrunk_weight": 0.8431,
       "hit_rate": 0.4054,
       "ic_tstat": -0.173
     },
@@ -4355,8 +4355,8 @@
       "horizon_days": 3,
       "sample_count": 3,
       "raw_mean_excess_ret": -0.007928,
-      "shrunk_weight": 1.0017,
-      "hit_rate": 0.4625,
+      "shrunk_weight": 1.0018,
+      "hit_rate": 0.4626,
       "ic_tstat": -0.76
     },
     "XLP|CONSUMER_DEFENSIVE|EARNINGS_GUIDANCE|TIER2_FIN_PRESS": {
@@ -4379,8 +4379,8 @@
       "horizon_days": 3,
       "sample_count": 15,
       "raw_mean_excess_ret": 0.010244,
-      "shrunk_weight": 1.1971,
-      "hit_rate": 0.5185,
+      "shrunk_weight": 1.1972,
+      "hit_rate": 0.5186,
       "ic_tstat": 1.142
     },
     "XLP|CONSUMER_DEFENSIVE|GENERAL_CORPORATE|TIER1_WIRE_FILING": {
@@ -4391,8 +4391,8 @@
       "horizon_days": 3,
       "sample_count": 6,
       "raw_mean_excess_ret": -0.024173,
-      "shrunk_weight": 0.6888,
-      "hit_rate": 0.3684,
+      "shrunk_weight": 0.6889,
+      "hit_rate": 0.3685,
       "ic_tstat": -1.296
     },
     "XLP|CONSUMER_DEFENSIVE|GENERAL_CORPORATE|TIER2_FIN_PRESS": {
@@ -4475,7 +4475,7 @@
       "horizon_days": 3,
       "sample_count": 1,
       "raw_mean_excess_ret": 0.211852,
-      "shrunk_weight": 0.8858,
+      "shrunk_weight": 0.8859,
       "hit_rate": 0.3552,
       "ic_tstat": 7.062
     },
@@ -4571,7 +4571,7 @@
       "horizon_days": 3,
       "sample_count": 30,
       "raw_mean_excess_ret": -0.009558,
-      "shrunk_weight": 0.7672,
+      "shrunk_weight": 0.7673,
       "hit_rate": 0.3668,
       "ic_tstat": -0.666
     },
@@ -4594,10 +4594,10 @@
       "source_tier": "TIER2_FIN_PRESS",
       "horizon_days": 3,
       "sample_count": 95,
-      "raw_mean_excess_ret": -0.00066,
-      "shrunk_weight": 0.8795,
-      "hit_rate": 0.4033,
-      "ic_tstat": -0.19
+      "raw_mean_excess_ret": -0.000571,
+      "shrunk_weight": 0.8923,
+      "hit_rate": 0.4134,
+      "ic_tstat": -0.164
     },
     "XLRE|REAL_ESTATE|GENERAL_CORPORATE|TIER3_OPINION_BLOG": {
       "sector_etf": "XLRE",
@@ -4643,7 +4643,7 @@
       "horizon_days": 3,
       "sample_count": 1,
       "raw_mean_excess_ret": -0.016457,
-      "shrunk_weight": 0.9464,
+      "shrunk_weight": 0.9463,
       "hit_rate": 0.4422,
       "ic_tstat": -0.549
     },
@@ -4655,7 +4655,7 @@
       "horizon_days": 3,
       "sample_count": 18,
       "raw_mean_excess_ret": -0.003939,
-      "shrunk_weight": 0.9173,
+      "shrunk_weight": 0.9172,
       "hit_rate": 0.4559,
       "ic_tstat": -1.095
     },
@@ -4691,7 +4691,7 @@
       "horizon_days": 3,
       "sample_count": 5,
       "raw_mean_excess_ret": 0.014169,
-      "shrunk_weight": 1.0978,
+      "shrunk_weight": 1.098,
       "hit_rate": 0.5489,
       "ic_tstat": 3.659
     },
@@ -4703,7 +4703,7 @@
       "horizon_days": 3,
       "sample_count": 2,
       "raw_mean_excess_ret": -0.00301,
-      "shrunk_weight": 0.7694,
+      "shrunk_weight": 0.7695,
       "hit_rate": 0.3759,
       "ic_tstat": -1.0
     },
@@ -4739,8 +4739,8 @@
       "horizon_days": 3,
       "sample_count": 4,
       "raw_mean_excess_ret": 0.016331,
-      "shrunk_weight": 1.4185,
-      "hit_rate": 0.625,
+      "shrunk_weight": 1.4186,
+      "hit_rate": 0.6251,
       "ic_tstat": 1.712
     },
     "XLU|UTILITIES|GENERAL_CORPORATE|TIER1_WIRE_FILING": {
@@ -4751,7 +4751,7 @@
       "horizon_days": 3,
       "sample_count": 3,
       "raw_mean_excess_ret": -0.021184,
-      "shrunk_weight": 0.8095,
+      "shrunk_weight": 0.8096,
       "hit_rate": 0.3802,
       "ic_tstat": -1.201
     },
@@ -4775,7 +4775,7 @@
       "horizon_days": 3,
       "sample_count": 12,
       "raw_mean_excess_ret": -0.006037,
-      "shrunk_weight": 0.9144,
+      "shrunk_weight": 0.9145,
       "hit_rate": 0.4442,
       "ic_tstat": -0.507
     },
@@ -4799,7 +4799,7 @@
       "horizon_days": 3,
       "sample_count": 12,
       "raw_mean_excess_ret": 0.003853,
-      "shrunk_weight": 1.0806,
+      "shrunk_weight": 1.0805,
       "hit_rate": 0.5354,
       "ic_tstat": 0.619
     },
@@ -4811,7 +4811,7 @@
       "horizon_days": 3,
       "sample_count": 6,
       "raw_mean_excess_ret": -0.005467,
-      "shrunk_weight": 0.9154,
+      "shrunk_weight": 0.9153,
       "hit_rate": 0.4276,
       "ic_tstat": -1.119
     },
@@ -4871,8 +4871,8 @@
       "horizon_days": 3,
       "sample_count": 1,
       "raw_mean_excess_ret": -0.003618,
-      "shrunk_weight": 0.9992,
-      "hit_rate": 0.458,
+      "shrunk_weight": 0.9993,
+      "hit_rate": 0.4581,
       "ic_tstat": -0.121
     },
     "XLV|HEALTHCARE|EARNINGS_GUIDANCE|TIER2_FIN_PRESS": {
@@ -4907,8 +4907,8 @@
       "horizon_days": 3,
       "sample_count": 5,
       "raw_mean_excess_ret": 0.003546,
-      "shrunk_weight": 1.116,
-      "hit_rate": 0.5756,
+      "shrunk_weight": 1.1161,
+      "hit_rate": 0.5757,
       "ic_tstat": 0.279
     },
     "XLV|HEALTHCARE|GENERAL_CORPORATE|TIER2_FIN_PRESS": {
@@ -5051,7 +5051,7 @@
       "horizon_days": 3,
       "sample_count": 11,
       "raw_mean_excess_ret": -0.00317,
-      "shrunk_weight": 0.8444,
+      "shrunk_weight": 0.8445,
       "hit_rate": 0.3997,
       "ic_tstat": -0.414
     },
@@ -5063,7 +5063,7 @@
       "horizon_days": 3,
       "sample_count": 10,
       "raw_mean_excess_ret": 0.010571,
-      "shrunk_weight": 1.13,
+      "shrunk_weight": 1.1301,
       "hit_rate": 0.5666,
       "ic_tstat": 1.08
     },
@@ -5099,7 +5099,7 @@
       "horizon_days": 3,
       "sample_count": 1,
       "raw_mean_excess_ret": 0.026959,
-      "shrunk_weight": 1.2305,
+      "shrunk_weight": 1.2304,
       "hit_rate": 0.5753,
       "ic_tstat": 0.899
     },
@@ -5123,8 +5123,8 @@
       "horizon_days": 3,
       "sample_count": 6,
       "raw_mean_excess_ret": 0.010616,
-      "shrunk_weight": 1.1378,
-      "hit_rate": 0.5553,
+      "shrunk_weight": 1.1379,
+      "hit_rate": 0.5554,
       "ic_tstat": 0.518
     },
     "XLY|CONSUMER_CYCLICAL|EARNINGS_GUIDANCE|TIER2_FIN_PRESS": {
@@ -5231,7 +5231,7 @@
       "horizon_days": 3,
       "sample_count": 3,
       "raw_mean_excess_ret": -0.046544,
-      "shrunk_weight": 0.5532,
+      "shrunk_weight": 0.5531,
       "hit_rate": 0.3813,
       "ic_tstat": -2.708
     },
@@ -5255,7 +5255,7 @@
       "horizon_days": 3,
       "sample_count": 7,
       "raw_mean_excess_ret": -0.03379,
-      "shrunk_weight": 0.4813,
+      "shrunk_weight": 0.4812,
       "hit_rate": 0.3476,
       "ic_tstat": -1.704
     },

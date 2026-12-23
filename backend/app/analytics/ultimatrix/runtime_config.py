@@ -38,6 +38,7 @@ DEFAULT_RUNTIME_PARAMS: Dict[str, Any] = {
     "chandelier_t3_trail_atr": 1.25,
     "default_hold_days": 10,
     "max_daily_drawdown_pct": 1.5,
+    "max_single_trade_risk_pct": 0.5,
     "nitrous_low_iv_rank": 35.0,
     "nitrous_high_iv_rank": 85.0,
     "meta_weights": {},

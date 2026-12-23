@@ -78,7 +78,8 @@ def test_paper_trader_short_entry_unified_sl_tp_and_tiered_spread():
 
     # SHORT entry must map to MT5 SELL order without calling close_position,
     # and compute risk parity using exact 5.0% SL parity ($105 stop on $100 entry)
-    with patch.object(paper_trader, "get_paper_config", return_value=cfg), \
+    with patch.object(paper_trader, "get_ultimatrix_runtime_params", return_value={"max_single_trade_risk_pct": 1.0}), \
+         patch.object(paper_trader, "get_paper_config", return_value=cfg), \
          patch.object(paper_trader, "get_terminal_and_account_status", return_value={"connected": True, "trade_allowed": True, "equity": 100000.0}), \
          patch.object(paper_trader, "get_open_positions", return_value=[]), \
          patch("backend.app.services.sector_rotation_service.get_ticker_sector_tailwinds", return_value={"sector_name": "Technology"}), \

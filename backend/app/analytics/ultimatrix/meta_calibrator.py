@@ -147,8 +147,9 @@ def run_meta_calibration(
               AND trigger_price > 5.0
               AND evaluation_status IN ('SUCCESSFUL', 'FAILED')
               AND (catalyst_type = 'WAR_RIG_CONVERGENCE' OR catalyst_type IS NULL)
+              AND created_at::date <= CURRENT_DATE - 21
             ORDER BY created_at DESC
-            LIMIT 1200
+            LIMIT 10000
         """)
         sig_rows = cur.fetchall()
         if len(sig_rows) < 40:
@@ -330,8 +331,156 @@ def run_meta_calibration(
             conn.close()
 
 
-def promote_candidate_by_id(candidate_id: int, target: str = "APPLY_RUNTIME_PARAMS", conn=None) -> Dict[str, Any]:
-    """Promotes a SHADOW candidate safely (either simulating in /backtest or applying runtime params)."""
+def _load_daily_episodes(cur, schema: str, sig_rows: List[Tuple[Any, ...]]) -> List[Dict[str, Any]]:
+    """Convert (ticker, trigger_price, conv, sent, date, snap_raw) rows into daily OHLC replay episodes."""
+    if not sig_rows:
+        return []
+    tickers = tuple(sorted({r[0].strip().upper() for r in sig_rows if r[0]}))
+    min_d = min(r[4] for r in sig_rows)
+    cur.execute(f"""
+        SELECT ticker, date, high::float, low::float, close::float
+        FROM {schema}.v_mimir_daily_ohlcv
+        WHERE ticker IN %s AND date >= %s
+        ORDER BY ticker, date ASC
+    """, (tickers, min_d))
+    px_rows = cur.fetchall()
+
+    tmp_map: Dict[str, List[Tuple[Any, float, float, float]]] = {}
+    for t, d, h, l, c in px_rows:
+        tmp_map.setdefault(t.strip().upper(), []).append((d, h, l, c))
+    px_by_ticker: Dict[str, Tuple[List[Any], np.ndarray]] = {
+        t: ([x[0] for x in lst], np.array([[x[1], x[2], x[3]] for x in lst], dtype=np.float64))
+        for t, lst in tmp_map.items()
+    }
+
+    episodes: List[Dict[str, Any]] = []
+    for t, trig, conv, sent, dt, snap_raw in sig_rows:
+        tu = t.strip().upper()
+        if tu not in px_by_ticker:
+            continue
+        dates, arr = px_by_ticker[tu]
+        idx = next((i for i, d in enumerate(dates) if d >= dt), None)
+        if idx is None or idx + 15 >= len(dates):
+            continue
+        hist_s = max(1, idx - 14)
+        prev_c = arr[hist_s - 1 : idx, 2]
+        hi = arr[hist_s : idx + 1, 0]
+        lo = arr[hist_s : idx + 1, 1]
+        if len(hi) >= 3 and len(prev_c) == len(hi):
+            tr = np.maximum(hi - lo, np.maximum(np.abs(hi - prev_c), np.abs(lo - prev_c)))
+            atr_pct = float(np.mean(tr) / max(1.0, trig))
+        else:
+            atr_pct = 0.03
+        snap = dict(snap_raw) if isinstance(snap_raw, dict) else {}
+        snap.setdefault("sentiment_score", float(sent))
+        episodes.append({
+            "ticker": tu,
+            "entry": float(trig),
+            "conviction": float(conv) * 100.0 if conv <= 1.0 else float(conv),
+            "atr_pct": atr_pct,
+            "snapshot": snap,
+            "bars": [(float(arr[k, 0]), float(arr[k, 1]), float(arr[k, 2])) for k in range(idx + 1, min(len(dates), idx + 16))],
+        })
+    return episodes
+
+
+def evaluate_war_rig_promotion_gate(
+    candidate_params: Dict[str, Any],
+    conn=None,
+    slip_rt: float = 0.0020,
+    min_holdout_trades: int = 10,
+    min_paper_trades: int = 20,
+) -> Dict[str, Any]:
+    """
+    Strictly verifies that a WAR_RIG_CALIBRATION candidate beats DEFAULT_RUNTIME_PARAMS
+    (with empty meta_weights) on BOTH:
+      1. The untouched 20% chronological holdout of evaluated War Rig signals
+      2. Executed War Rig BUY entries in mimir_paper_trade_log
+    """
+    close_conn = False
+    if conn is None:
+        conn = get_db_connection()
+        close_conn = True
+
+    schema = settings.mimir_schema
+    cur = conn.cursor()
+    try:
+        merged_cand = dict(DEFAULT_RUNTIME_PARAMS)
+        for k in DEFAULT_RUNTIME_PARAMS:
+            if k in candidate_params and candidate_params[k] is not None:
+                merged_cand[k] = candidate_params[k]
+        cand_mw = candidate_params.get("meta_weights") if isinstance(candidate_params.get("meta_weights"), dict) else {}
+
+        # 1. Untouched chronological holdout
+        cur.execute(f"""
+            SELECT ticker, trigger_price::float, COALESCE(conviction_score, 0.80)::float,
+                   COALESCE(sentiment_score, 0.0)::float, created_at::date, feature_snapshot
+            FROM {schema}.mimir_trade_signals
+            WHERE signal_type = 'BUY'
+              AND trigger_price > 5.0
+              AND evaluation_status IN ('SUCCESSFUL', 'FAILED')
+              AND (catalyst_type = 'WAR_RIG_CONVERGENCE' OR catalyst_type IS NULL)
+              AND created_at::date <= CURRENT_DATE - 21
+            ORDER BY created_at DESC
+            LIMIT 10000
+        """)
+        sig_rows = list(reversed(cur.fetchall()))
+        sig_eps = _load_daily_episodes(cur, schema, sig_rows)
+        split_ho = max(25, int(len(sig_eps) * 0.80))
+        holdout_eps = sig_eps[split_ho:]
+
+        ho_base = _simulate_signal_set(holdout_eps, DEFAULT_RUNTIME_PARAMS, {}, slip_rt=slip_rt)
+        ho_cand = _simulate_signal_set(holdout_eps, merged_cand, cand_mw, slip_rt=slip_rt)
+        ho_passed = (
+            ho_cand["trades"] >= min_holdout_trades
+            and ho_cand["sharpe"] > ho_base["sharpe"]
+            and ho_cand["mean_pnl"] > ho_base["mean_pnl"]
+        )
+
+        # 2. Executed War Rig paper trade log
+        cur.execute(f"""
+            SELECT p.ticker, p.entry_price::float,
+                   COALESCE(s.conviction_score, 0.80)::float,
+                   COALESCE(s.sentiment_score, 0.0)::float,
+                   p.entry_time::date, s.feature_snapshot
+            FROM {schema}.mimir_paper_trade_log p
+            LEFT JOIN {schema}.mimir_trade_signals s ON s.id = p.signal_id
+            WHERE p.strategy_name = 'war_rig'
+              AND p.action = 'BUY'
+              AND p.entry_price > 0
+            ORDER BY p.entry_time ASC
+        """)
+        paper_rows = cur.fetchall()
+        paper_eps = _load_daily_episodes(cur, schema, paper_rows)
+
+        pt_base = _simulate_signal_set(paper_eps, DEFAULT_RUNTIME_PARAMS, {}, slip_rt=slip_rt)
+        pt_cand = _simulate_signal_set(paper_eps, merged_cand, cand_mw, slip_rt=slip_rt)
+        pt_passed = (
+            pt_cand["trades"] >= min_paper_trades
+            and pt_cand["sharpe"] > pt_base["sharpe"]
+            and pt_cand["mean_pnl"] > pt_base["mean_pnl"]
+        )
+
+        return {
+            "passed": bool(ho_passed and pt_passed),
+            "holdout_passed": bool(ho_passed),
+            "paper_log_passed": bool(pt_passed),
+            "holdout": {"baseline": ho_base, "candidate": ho_cand, "episodes": len(holdout_eps)},
+            "paper_log": {"baseline": pt_base, "candidate": pt_cand, "episodes": len(paper_eps)},
+        }
+    finally:
+        cur.close()
+        if close_conn:
+            conn.close()
+
+
+def promote_candidate_by_id(
+    candidate_id: int,
+    target: str = "APPLY_RUNTIME_PARAMS",
+    conn=None,
+    force: bool = False,
+) -> Dict[str, Any]:
+    """Promotes a SHADOW candidate safely (enforcing dual baseline gates for WAR_RIG_CALIBRATION)."""
     close_conn = False
     if conn is None:
         conn = get_db_connection()
@@ -353,6 +502,23 @@ def promote_candidate_by_id(candidate_id: int, target: str = "APPLY_RUNTIME_PARA
         params_dict = co_params if isinstance(co_params, dict) else {}
 
         if target == "APPLY_RUNTIME_PARAMS":
+            gate_result = None
+            if ctype == "WAR_RIG_CALIBRATION" and not force:
+                gate_result = evaluate_war_rig_promotion_gate(params_dict, conn=conn)
+                if not gate_result["passed"]:
+                    return {
+                        "success": False,
+                        "status": "PROMOTION_GATE_FAILED",
+                        "candidate_id": cid,
+                        "name": name,
+                        "gate": gate_result,
+                        "message": (
+                            f"Blocked promotion of {name}: failed baseline comparison "
+                            f"(holdout_passed={gate_result['holdout_passed']}, "
+                            f"paper_log_passed={gate_result['paper_log_passed']})."
+                        ),
+                    }
+
             updates: Dict[str, Any] = {}
             for k in DEFAULT_RUNTIME_PARAMS:
                 if k in params_dict and params_dict[k] is not None:
@@ -366,7 +532,14 @@ def promote_candidate_by_id(candidate_id: int, target: str = "APPLY_RUNTIME_PARA
                 WHERE id = %s
             """, (cid,))
             conn.commit()
-            return {"success": True, "candidate_id": cid, "name": name, "status": "PAPER_ACTIVE", "runtime_params": applied}
+            return {
+                "success": True,
+                "candidate_id": cid,
+                "name": name,
+                "status": "PAPER_ACTIVE",
+                "runtime_params": applied,
+                "gate": gate_result,
+            }
 
         # Default: mark as SHADOW_PAPER (keeps is_live_ready = False)
         cur.execute(f"""

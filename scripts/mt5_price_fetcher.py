@@ -156,10 +156,22 @@ _fetcher_connected = False
 _MAX_BIGINT = 9223372036854775807
 
 
-def ensure_fetcher_mt5_connected() -> bool:
-    """Checks if MT5 terminal process is running and connected without auto-launching a closed terminal."""
+def ensure_fetcher_mt5_connected(auto_launch: bool = False) -> bool:
+    """Checks if MT5 terminal process is running and connected.
+    Only launches a closed terminal when `auto_launch=True` (used once on startup);
+    during runtime polling it stands by if the user closes MT5 manually.
+    """
     global _fetcher_connected
     if not is_mt5_terminal_running():
+        if auto_launch:
+            print("[MT5] MetaTrader 5 terminal is not running. Launching MT5...")
+            if mt5.initialize():
+                _fetcher_connected = True
+                # Refresh the process-status cache so immediate follow-up checks see the launched terminal.
+                is_mt5_terminal_running(cache_ttl=0.0)
+                return True
+            print(f"[MT5] Failed to auto-launch MT5 terminal: {mt5.last_error()}")
+            return False
         if _fetcher_connected:
             try:
                 mt5.shutdown()
@@ -403,9 +415,11 @@ def _resolve_active_symbols():
 
 
 def main():
-    # --- 2. Connect to MT5 (only if terminal is running; never force-launch MT5) ---
+    # --- 2. Connect to MT5 (auto-launch once on startup if closed; stand by if closed later) ---
     waiting_logged = False
-    while _running and not ensure_fetcher_mt5_connected():
+    first_attempt = True
+    while _running and not ensure_fetcher_mt5_connected(auto_launch=first_attempt):
+        first_attempt = False
         if not waiting_logged:
             print("[MT5] MetaTrader 5 terminal is not running. Waiting for MT5 to open...")
             waiting_logged = True

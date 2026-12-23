@@ -900,6 +900,16 @@ def execute_single_paper_trade(
             max_equity_pct = float(config.get("max_position_equity_pct", 10.0)) / 100.0
             trade_alloc = min(trade_alloc, account_equity * max_equity_pct)
 
+            # 4b. Hard Single-Trade Tail-Risk Cap (prevents one stop-loss like -$684 from wiping out a month of winners)
+            try:
+                _rt_cap = get_ultimatrix_runtime_params()
+                max_trade_risk_pct = float(_rt_cap.get("max_single_trade_risk_pct", 0.5)) / 100.0
+                if max_trade_risk_pct > 0 and sl_fraction > 0:
+                    max_alloc_by_risk = (account_equity * max_trade_risk_pct) / sl_fraction
+                    trade_alloc = min(trade_alloc, max_alloc_by_risk)
+            except Exception:
+                pass
+
             # 5. ADV Liquidity Cap (default 1.0% of 20-day Average Daily Dollar Volume)
             # Note: v_mimir_daily_ohlcv may hold MT5 tick volume (<50k/day); fall back to yfinance real share volume if detected.
             max_adv_frac = float(config.get("max_adv_pct", 1.0)) / 100.0
@@ -978,13 +988,18 @@ def execute_single_paper_trade(
             exit_reason = (catalyst_type or 'ALERT_EXIT') if is_exit else 'ALERT_EXECUTION'
             realized_pnl = float(order_res.get("profit", 0.0)) if is_exit else None
             logged_entry_price = orig_entry_price if (is_exit and orig_entry_price > 0) else exec_price
+            logged_pnl_pct = (
+                round(((exec_price - logged_entry_price) / logged_entry_price) * 100.0, 4)
+                if (is_exit and logged_entry_price > 0 and exec_price > 0)
+                else None
+            )
 
             # Insert into paper trade log
             cur.execute(f"""
                 INSERT INTO {schema}.mimir_paper_trade_log
-                (signal_id, ticker, action, entry_price, exit_price, quantity, entry_time, exit_time, exit_reason, realized_pnl, notes, mt5_ticket)
-                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
-            """, (signal_id, ticker, signal_type, logged_entry_price, exec_price if is_exit else None, exec_vol, now_local, now_local if is_exit else None, exit_reason, realized_pnl, reason, mt5_ticket))
+                (signal_id, ticker, action, entry_price, exit_price, quantity, entry_time, exit_time, exit_reason, realized_pnl, realized_pnl_pct, notes, mt5_ticket)
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+            """, (signal_id, ticker, signal_type, logged_entry_price, exec_price if is_exit else None, exec_vol, now_local, now_local if is_exit else None, exit_reason, realized_pnl, logged_pnl_pct, reason, mt5_ticket))
 
             # Insert into paper portfolio
             cur.execute(f"""
@@ -1272,7 +1287,7 @@ def sync_closed_mt5_deals_to_db(
     try:
         schema = settings.mimir_schema
         cur.execute(f"""
-            SELECT b.ticker, b.entry_price, b.quantity, b.entry_time, b.mt5_ticket, b.user_id, b.strategy_name
+            SELECT b.ticker, b.entry_price, b.quantity, b.entry_time, b.mt5_ticket, b.user_id, b.strategy_name, b.signal_id
             FROM {schema}.mimir_paper_trade_log b
             WHERE b.mt5_ticket IS NOT NULL
               AND b.action IN ('BUY', 'LONG')
@@ -1296,6 +1311,7 @@ def sync_closed_mt5_deals_to_db(
             entry_time = row["entry_time"] if isinstance(row, dict) else row[3]
             user_id = (row["user_id"] if isinstance(row, dict) else row[5]) or 1
             strategy_name = (row["strategy_name"] if isinstance(row, dict) else row[6]) or "war_rig"
+            linked_signal_id = row.get("signal_id") if isinstance(row, dict) else (row[7] if len(row) > 7 else None)
 
             exit_price = float(deal.get("exit_price", 0.0))
             realized_pnl = float(deal.get("net_pnl", deal.get("realized_pnl", 0.0)))
@@ -1318,11 +1334,11 @@ def sync_closed_mt5_deals_to_db(
 
             cur.execute(f"""
                 INSERT INTO {schema}.mimir_paper_trade_log
-                (ticker, action, entry_price, exit_price, quantity, entry_time, exit_time,
+                (signal_id, ticker, action, entry_price, exit_price, quantity, entry_time, exit_time,
                  exit_reason, realized_pnl, realized_pnl_pct, notes, user_id, mt5_ticket, mt5_deal_id, strategy_name)
-                VALUES (%s, 'SELL', %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                VALUES (%s, %s, 'SELL', %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
             """, (
-                ticker, entry_price, exit_price, qty, entry_time, exit_dt,
+                linked_signal_id, ticker, entry_price, exit_price, qty, entry_time, exit_dt,
                 exit_reason, realized_pnl, realized_pnl_pct,
                 deal.get("notes") or f"Synced MT5 {exit_reason}",
                 user_id, ticket, deal.get("deal_id"), strategy_name
@@ -1575,12 +1591,28 @@ def process_paper_position_exits() -> Dict[str, Any]:
                         "ticket": pos["ticket"],
                         "exit_reason": "HOLD_EXPIRATION"
                     })
-                    # Log exit in DB
+                    # Log exit in DB with realized_pnl_pct and linked signal_id
+                    _ent_p = float(pos.get("avg_entry_price") or 0.0)
+                    _ext_p = float(pos.get("current_price") or 0.0)
+                    _pnl_pct = round(((_ext_p - _ent_p) / _ent_p) * 100.0, 4) if _ent_p > 0 and _ext_p > 0 else None
+                    _linked_sig_id = None
+                    try:
+                        cur.execute(
+                            f"SELECT signal_id FROM {schema}.mimir_paper_trade_log "
+                            f"WHERE mt5_ticket = %s AND action IN ('BUY','LONG') AND signal_id IS NOT NULL "
+                            f"ORDER BY id ASC LIMIT 1",
+                            (pos["ticket"],),
+                        )
+                        _sr = cur.fetchone()
+                        if _sr:
+                            _linked_sig_id = _sr["signal_id"] if isinstance(_sr, dict) else _sr[0]
+                    except Exception:
+                        _linked_sig_id = None
                     cur.execute(f"""
                         INSERT INTO {schema}.mimir_paper_trade_log
-                        (ticker, action, entry_price, exit_price, quantity, entry_time, exit_time, exit_reason, realized_pnl, notes, mt5_ticket)
-                        VALUES (%s, 'SELL', %s, %s, %s, %s, %s, 'HOLD_EXPIRATION', %s, 'Auto-closed on hold maturity', %s)
-                    """, (ticker, pos["avg_entry_price"], pos["current_price"], pos["quantity"], open_dt, now_local, pos["unrealized_pnl"], pos["ticket"]))
+                        (signal_id, ticker, action, entry_price, exit_price, quantity, entry_time, exit_time, exit_reason, realized_pnl, realized_pnl_pct, notes, mt5_ticket)
+                        VALUES (%s, %s, 'SELL', %s, %s, %s, %s, %s, 'HOLD_EXPIRATION', %s, %s, 'Auto-closed on hold maturity', %s)
+                    """, (_linked_sig_id, ticker, _ent_p, _ext_p, pos["quantity"], open_dt, now_local, pos["unrealized_pnl"], _pnl_pct, pos["ticket"]))
 
                     try:
                         from backend.app.services.discord_notifier import send_trade_closed_alert
