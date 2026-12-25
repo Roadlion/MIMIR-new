@@ -395,3 +395,60 @@ def test_fresh_bar_window_swing_sl_breathing_trail_and_zombie_guard():
         magic=202613, comment="TEST", max_positions=1, run_gen=-999,
     )
     assert res_dup["success"] is False and res_dup.get("duplicate_blocked") is True
+
+
+def test_dynamic_risk_multiplier_ou_and_war_rig():
+    from backend.app.services.mt5_live_engine import (
+        _compute_dynamic_risk_multiplier,
+        _compute_vol_targeted_lot_size,
+    )
+
+    cfg = {"enable_dynamic_sizing": True, "enable_vol_targeted_sizing": True, "risk_per_trade_usd": 15.0, "max_lot_per_trade": 0.05}
+
+    # 1. OU Mean Reversion: calm range + aligned news scales UP; high vol + trend + opposing news scales DOWN
+    ou_calm = {"vol_pct_1y": 40.0, "ker": 0.18, "regime_mode": "NEUTRAL", "vix_regime": "NEUTRAL", "news_score": 0.35, "news_shock": False}
+    m_ou_calm, _ = _compute_dynamic_risk_multiplier("ou_mean_reversion", "OPEN_LONG", ou_calm, cfg=cfg)
+    assert 1.15 <= m_ou_calm <= 1.25
+
+    ou_stress = {"vol_pct_1y": 82.0, "ker": 0.52, "regime_mode": "BEAR", "vix_regime": "ELEVATED", "news_score": -0.22, "news_shock": False}
+    m_ou_stress, _ = _compute_dynamic_risk_multiplier("ou_mean_reversion", "OPEN_LONG", ou_stress, cfg=cfg)
+    assert m_ou_stress <= 0.35
+
+    # 2. War Rig: high conviction + clean trend + aligned news scales UP; borderline conviction + fear VIX + chop scales DOWN
+    wr_bull = {"vol_pct_1y": 45.0, "ker": 0.48, "regime_mode": "BULL", "vix_regime": "CALM", "news_score": 0.45, "news_shock": False}
+    m_wr_bull, _ = _compute_dynamic_risk_multiplier("war_rig", "OPEN_LONG", wr_bull, conviction=0.92, cfg=cfg)
+    assert m_wr_bull >= 1.30
+
+    wr_stress = {"vol_pct_1y": 84.0, "ker": 0.15, "regime_mode": "HIGH_VOL_CHOP", "vix_regime": "FEAR_SURGE", "news_score": -0.20, "news_shock": False}
+    m_wr_stress, _ = _compute_dynamic_risk_multiplier("war_rig", "OPEN_LONG", wr_stress, conviction=0.79, cfg=cfg)
+    assert m_wr_stress <= 0.45
+
+    # 3. Other strategies and disabled toggle stay at 1.0
+    assert _compute_dynamic_risk_multiplier("stat_arb_kalman", "OPEN_LONG", ou_stress, cfg=cfg)[0] == 1.0
+    assert _compute_dynamic_risk_multiplier("ou_mean_reversion", "OPEN_LONG", ou_stress, cfg={"enable_dynamic_sizing": False})[0] == 1.0
+
+    # 4. Lot sizing scales shares cleanly and skips CFD trade when scaled risk falls below half of vol_min
+    share_up = _compute_vol_targeted_lot_size(
+        "MSTR", 50.0, 3.0, 1.0, cfg,
+        sym_info_override={"trade_contract_size": 1.0, "volume_min": 1.0, "volume_max": 1000.0, "volume_step": 1.0},
+        risk_multiplier=1.30,
+        allow_skip_below_min=True,
+    )
+    assert share_up == 13.0  # $15 * 1.30 = $19.50 / $1.50 = 13 shares
+
+    share_down = _compute_vol_targeted_lot_size(
+        "MSTR", 50.0, 3.0, 1.0, cfg,
+        sym_info_override={"trade_contract_size": 1.0, "volume_min": 1.0, "volume_max": 1000.0, "volume_step": 1.0},
+        risk_multiplier=0.40,
+        allow_skip_below_min=True,
+    )
+    assert share_down == 4.0  # $15 * 0.40 = $6.00 / $1.50 = 4 shares
+
+    cfd_skip = _compute_vol_targeted_lot_size(
+        "XAGUSD", 50.0, 2.0, 0.01, cfg,
+        sym_info_override={"trade_contract_size": 5000.0, "volume_min": 0.01, "volume_max": 10.0, "volume_step": 0.01},
+        risk_multiplier=0.40,
+        allow_skip_below_min=True,
+    )
+    assert cfd_skip == 0.0  # $6 risk / $5000 per lot = 0.0012 < 0.005 (half of 0.01 min lot) -> skipped safely
+

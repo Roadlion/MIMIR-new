@@ -12,7 +12,8 @@ from .routers import (
     paper_trading, voice, earnings, auth_router, sitrep, system,
     mt5_trading,
     copilot,
-    polymarket
+    polymarket,
+    edge_lab
 )
 from .config import get_settings
 from .auth import get_optional_current_user
@@ -92,6 +93,7 @@ app.include_router(system.router, prefix="/api/v1", tags=["system"])
 app.include_router(mt5_trading.router)
 app.include_router(copilot.router, prefix="/api/v1", tags=["copilot"])
 app.include_router(polymarket.router, prefix="/api/v1/polymarket", tags=["polymarket"])
+app.include_router(edge_lab.router)
 
 # --- Static files (for CSS, JS, images) ---
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -165,6 +167,10 @@ async def map_page(request: Request):
 @app.get("/backtest", response_class=HTMLResponse)
 async def backtest_page(request: Request):
     return templates.TemplateResponse(request, "backtest.html")
+
+@app.get("/edge-lab", response_class=HTMLResponse)
+async def edge_lab_page(request: Request):
+    return templates.TemplateResponse(request, "edge_lab.html")
 
 @app.get("/alphas", response_class=HTMLResponse)
 async def alphas_page(request: Request):

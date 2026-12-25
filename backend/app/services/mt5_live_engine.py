@@ -265,9 +265,10 @@ _live_config = {
     "max_total_lots_per_symbol": 0.05,
     "max_total_open_positions": 8,
     "max_daily_floating_loss_usd": 0.0,
-    # Two-Book Risk & Quality Controls: Fundamental Gate (Book 2) + Vol-Targeted Sizing (Book 1 & 2)
+    # Two-Book Risk & Quality Controls: Fundamental Gate (Book 2) + Vol-Targeted & Dynamic Sizing (Book 1 & 2)
     "enable_fundamental_gate": True,
     "enable_vol_targeted_sizing": True,
+    "enable_dynamic_sizing": True,
     "risk_per_trade_usd": 15.0,
     "max_lot_per_trade": 0.05,
     # Systematic Regime-Routing (H1/H4/D1 + News + Sector Rotation + News-Session) & Profit-Cap Guard
@@ -1545,6 +1546,103 @@ def _check_fundamental_quality_gate(
     return None, fq
 
 
+def _compute_dynamic_risk_multiplier(
+    strategy_id: str,
+    action: str,
+    regime_state: Optional[Dict[str, Any]] = None,
+    conviction: float = 0.0,
+    cfg: Optional[Dict[str, Any]] = None,
+) -> tuple[float, str]:
+    """
+    Strategy-aware Dynamic Sizing Multiplier for `ou_mean_reversion` (Book 1) and `war_rig` (Book 2).
+    Uses already-computed V2 composite regime (YZ 1Y vol percentile, KER, VIX, DeepSeek news sentiment)
+    and War Rig conviction to scale dollar risk smoothly without extra I/O or ML overhead.
+    """
+    if cfg is not None and not cfg.get("enable_dynamic_sizing", True):
+        return 1.0, "disabled"
+    if strategy_id not in ("ou_mean_reversion", "war_rig") or not regime_state:
+        return 1.0, "static"
+
+    vol_pct_1y = float(regime_state.get("vol_pct_1y") or 50.0)
+    ker = float(regime_state.get("ker") or 0.35)
+    regime_mode = str(regime_state.get("regime_mode") or "NEUTRAL").upper()
+    vix_regime = str(regime_state.get("vix_regime") or "NEUTRAL").upper()
+    news_score = float(regime_state.get("news_score") or 0.0)
+    news_shock = bool(regime_state.get("news_shock", False))
+    aligned_news = news_score if action == "OPEN_LONG" else -news_score
+
+    mult = 1.0
+    tags: List[str] = []
+
+    if strategy_id == "ou_mean_reversion":
+        # Mean-reversion thrives in calm/choppy ranges and bleeds in vol shocks or strong trends
+        if vol_pct_1y >= 90.0 or regime_mode in ("NEWS_SHOCK", "HIGH_VOL_CHOP"):
+            mult *= 0.40
+            tags.append(f"vol_ext({vol_pct_1y:.0f}%)")
+        elif vol_pct_1y >= 75.0:
+            mult *= 0.65
+            tags.append(f"vol_hi({vol_pct_1y:.0f}%)")
+        elif 20.0 <= vol_pct_1y <= 65.0 and ker < 0.25:
+            mult *= 1.15
+            tags.append("calm_range")
+
+        if ker >= 0.45:
+            mult *= 0.60
+            tags.append(f"trend_ker({ker:.2f})")
+        elif ker >= 0.35:
+            mult *= 0.80
+            tags.append(f"drift_ker({ker:.2f})")
+
+        if news_shock:
+            mult *= 0.50
+            tags.append("news_shock")
+        elif aligned_news <= -0.15:
+            mult *= 0.65
+            tags.append(f"news_opp({news_score:+.2f})")
+        elif aligned_news >= 0.25:
+            mult *= 1.10
+            tags.append(f"news_align({news_score:+.2f})")
+
+        mult = float(np.clip(mult, 0.25, 1.25))
+
+    elif strategy_id == "war_rig":
+        # Directional D1 swing scales with conviction, clean trend, calm VIX, and aligned sentiment
+        if conviction >= 0.90:
+            mult *= 1.25
+            tags.append(f"conv_hi({conviction:.2f})")
+        elif conviction >= 0.84:
+            mult *= 1.10
+            tags.append(f"conv_good({conviction:.2f})")
+        elif 0.0 < conviction < 0.81:
+            mult *= 0.80
+            tags.append(f"conv_base({conviction:.2f})")
+
+        if ker >= 0.40:
+            mult *= 1.10
+            tags.append(f"trend_ker({ker:.2f})")
+        elif ker < 0.20:
+            mult *= 0.80
+            tags.append(f"chop_ker({ker:.2f})")
+
+        if vix_regime in ("FEAR_SURGE", "ELEVATED") or vol_pct_1y >= 80.0:
+            mult *= 0.65
+            tags.append(f"vix_vol({vix_regime}/{vol_pct_1y:.0f}%)")
+        elif vol_pct_1y >= 70.0:
+            mult *= 0.85
+            tags.append(f"vol_elev({vol_pct_1y:.0f}%)")
+
+        if aligned_news >= 0.30:
+            mult *= 1.10
+            tags.append(f"news_align({news_score:+.2f})")
+        elif aligned_news <= -0.15:
+            mult *= 0.70
+            tags.append(f"news_opp({news_score:+.2f})")
+
+        mult = float(np.clip(mult, 0.35, 1.35))
+
+    return round(mult, 2), (",".join(tags) if tags else "neutral")
+
+
 def _compute_vol_targeted_lot_size(
     resolved_symbol: str,
     current_price: float,
@@ -1553,22 +1651,27 @@ def _compute_vol_targeted_lot_size(
     cfg: Dict[str, Any],
     slot: Optional[Dict[str, Any]] = None,
     sym_info_override: Optional[Dict[str, Any]] = None,
+    risk_multiplier: float = 1.0,
+    allow_skip_below_min: bool = False,
 ) -> float:
     """
     Volatility-Targeted Dynamic Position Sizing across Books 1 & 2.
     Normalizes dollar risk per trade at the Stop Loss distance using broker contract/tick specs,
-    so a high-vol instrument (e.g. Silver, NatGas, TQQQ, BTC) risks the same USD budget as Gold.
+    and scales `risk_per_trade_usd` by `risk_multiplier` (strategy-aware regime + sentiment scalar).
     Falls back safely to `base_lot` when disabled or when broker metadata is unavailable.
+    When `allow_skip_below_min=True` and `risk_multiplier < 1.0`, returns 0.0 if scaled risk
+    falls below half of the broker's minimum lot risk (preventing silent over-risking at `vol_min`).
     """
     if not cfg.get("enable_vol_targeted_sizing", True):
         return float(base_lot)
     if current_price <= 0.0 or sl_pct <= 0.0:
         return float(base_lot)
 
-    risk_usd = float((slot or {}).get("risk_per_trade_usd", cfg.get("risk_per_trade_usd", 15.0)))
+    base_risk_usd = float((slot or {}).get("risk_per_trade_usd", cfg.get("risk_per_trade_usd", 15.0)))
+    risk_usd = base_risk_usd * max(0.0, float(risk_multiplier))
     max_lot = float((slot or {}).get("max_lot_per_trade", cfg.get("max_lot_per_trade", 0.05)))
     if risk_usd <= 0.0:
-        return float(base_lot)
+        return 0.0 if (allow_skip_below_min and risk_multiplier <= 0.0) else float(base_lot)
 
     if sym_info_override is not None:
         tick_size = float(sym_info_override.get("trade_tick_size") or 0.0)
@@ -1602,6 +1705,8 @@ def _compute_vol_targeted_lot_size(
         return float(base_lot)
 
     raw_lots = risk_usd / loss_per_lot
+    if allow_skip_below_min and float(risk_multiplier) < 1.0 and raw_lots < (0.5 * vol_min):
+        return 0.0
     step = max(vol_step, 1e-6)
     floored = np.floor((raw_lots + 1e-12) / step) * step
     if vol_min >= 1.0 and contract_size <= 1.0:
@@ -2884,6 +2989,13 @@ def _live_trading_worker_loop(run_gen: int = 0):
                             )
                             tp_pct = (atr_val * tp_mult / current_price) * 100.0
 
+                        dyn_mult, dyn_note = _compute_dynamic_risk_multiplier(
+                            strategy_id=strategy_id,
+                            action=action,
+                            regime_state=composite_regime,
+                            conviction=wr_conv,
+                            cfg=cfg,
+                        )
                         effective_lot_size = _compute_vol_targeted_lot_size(
                             resolved_symbol=resolved_symbol,
                             current_price=current_price,
@@ -2891,7 +3003,20 @@ def _live_trading_worker_loop(run_gen: int = 0):
                             base_lot=lot_size,
                             cfg=cfg,
                             slot=slot,
+                            risk_multiplier=dyn_mult,
+                            allow_skip_below_min=True,
                         )
+                        if effective_lot_size <= 0.0:
+                            if last_sim_sig_bar_time.get(f"{slot_sym_key}_dynskip") != cur_bar_time:
+                                log_live_event(
+                                    f"[DYNAMIC SIZING] Skipped {strategy_id} ({resolved_symbol}) {action}: "
+                                    f"risk scaled to {dyn_mult:.2f}x ({dyn_note}) below min-lot floor",
+                                    "WARNING",
+                                )
+                                last_sim_sig_bar_time[f"{slot_sym_key}_dynskip"] = cur_bar_time
+                            continue
+                        if strategy_id in ("ou_mean_reversion", "war_rig") and dyn_mult != 1.0:
+                            reason = f"{reason} | DynSize={dyn_mult:.2f}x({dyn_note})"
 
                         # 8. Global & Per-Strategy Account Risk Guard
                         sym_positions = [p for p in open_positions if str(p.get("symbol") or "") == resolved_symbol]
