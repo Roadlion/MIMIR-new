@@ -16,6 +16,7 @@ from zoneinfo import ZoneInfo
 
 from ..database import get_db_connection
 from ..config import get_settings
+from ..analytics.ultimatrix.runtime_config import get_ultimatrix_runtime_params
 
 logger = logging.getLogger(__name__)
 settings = get_settings()
@@ -138,14 +139,15 @@ def is_circuit_breaker_active(conn=None) -> Tuple[bool, str]:
             msg = f"Circuit breaker ACTIVE (tripped at {ts_str}: Loss ${loss_usd:,.2f} / {loss_pct:.2f}%). Trading halted."
             return True, msg
 
-        # 2. Check live today's PnL against limit
+        # 2. Check live today's PnL against calibrated limit (default 1.5%)
         pnl_data = get_daily_portfolio_pnl(conn=conn)
         daily_pnl_pct = pnl_data["daily_pnl_pct"]
         total_daily_pnl = pnl_data["total_daily_pnl"]
         equity = pnl_data["account_equity"]
+        limit_pct = float(get_ultimatrix_runtime_params().get("max_daily_drawdown_pct", MAX_DAILY_DRAWDOWN_PCT))
 
-        if daily_pnl_pct <= -MAX_DAILY_DRAWDOWN_PCT:
-            reason = f"Daily portfolio loss exceeded -{MAX_DAILY_DRAWDOWN_PCT:.1f}% limit (Actual: ${total_daily_pnl:+,.2f} / {daily_pnl_pct:.2f}% on ${equity:,.2f} equity)"
+        if daily_pnl_pct <= -limit_pct:
+            reason = f"Daily portfolio loss exceeded -{limit_pct:.1f}% limit (Actual: ${total_daily_pnl:+,.2f} / {daily_pnl_pct:.2f}% on ${equity:,.2f} equity)"
             logger.critical(f"[RISK_SENTINEL EMERGENCY] {reason}. TRIPPING CIRCUIT BREAKER!")
 
             # Record to DB
@@ -207,7 +209,7 @@ def check_trade_pacing_and_rate_limits(ticker: str, conn=None) -> Tuple[bool, st
         cur.execute(f"""
             SELECT COUNT(*) AS cnt
             FROM {settings.mimir_schema}.mimir_paper_trade_log
-            WHERE entry_time >= %s AND action = 'BUY'
+            WHERE entry_time >= %s AND action IN ('BUY', 'SHORT')
         """, (today_start_utc,))
         total_today = int(_row_val(cur.fetchone(), 0, "cnt", 0) or 0)
 
@@ -218,7 +220,7 @@ def check_trade_pacing_and_rate_limits(ticker: str, conn=None) -> Tuple[bool, st
         cur.execute(f"""
             SELECT COUNT(*) AS cnt
             FROM {settings.mimir_schema}.mimir_paper_trade_log
-            WHERE ticker = %s AND entry_time >= %s AND action = 'BUY'
+            WHERE ticker = %s AND entry_time >= %s AND action IN ('BUY', 'SHORT')
         """, (ticker.strip().upper(), one_day_ago_utc))
         ticker_recent = int(_row_val(cur.fetchone(), 0, "cnt", 0) or 0)
 
@@ -254,3 +256,17 @@ def check_microstructure_spread(ticker: str, ask_price: float, bid_price: float,
         return False, spread_pct
 
     return True, spread_pct
+
+
+def get_macro_adjusted_risk_multiplier(conn=None) -> Dict[str, Any]:
+    """
+    Advisory/optional soft risk-sizing scalar derived from the latest stored
+    Polymarket macro snapshot (FOMC 24h shock & recession probability jump).
+    Never hits live APIs; defaults to scalar=1.0 unless enabled in runtime config.
+    """
+    try:
+        from ..analytics.sensors.sensor_context import get_macro_risk_scalar
+        return get_macro_risk_scalar(conn=conn)
+    except Exception as e:
+        logger.debug(f"[RISK_SENTINEL] macro risk scalar note: {e}")
+        return {"scalar": 1.0, "applied": False, "regime": "ERROR", "reason": str(e)}

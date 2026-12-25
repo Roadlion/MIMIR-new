@@ -12,7 +12,9 @@ from .routers import (
     paper_trading, voice, earnings, auth_router, sitrep, system,
     mt5_trading,
     copilot,
+    ultimatrix,
     polymarket,
+    sensors,
     edge_lab
 )
 from .config import get_settings
@@ -47,6 +49,11 @@ async def startup_event():
     t_db_check = threading.Timer(30.0, ensure_database_integrity)
     t_db_check.daemon = True
     t_db_check.start()
+    try:
+        from .analytics.ultimatrix.schema import ensure_ultimatrix_schema
+        threading.Thread(target=ensure_ultimatrix_schema, daemon=True).start()
+    except Exception:
+        pass
     start_background_worker()
     threading.Thread(target=preseed_portfolio_logos, daemon=True).start()
     if (getattr(settings, "discord_bot_token", "") or "").strip():
@@ -92,7 +99,9 @@ app.include_router(sitrep.router, prefix="/api/v1/sitrep", tags=["sitrep"])
 app.include_router(system.router, prefix="/api/v1", tags=["system"])
 app.include_router(mt5_trading.router)
 app.include_router(copilot.router, prefix="/api/v1", tags=["copilot"])
+app.include_router(ultimatrix.router)
 app.include_router(polymarket.router, prefix="/api/v1/polymarket", tags=["polymarket"])
+app.include_router(sensors.router, prefix="/api/v1/sensors", tags=["sensors"])
 app.include_router(edge_lab.router)
 
 # --- Static files (for CSS, JS, images) ---
@@ -154,6 +163,10 @@ async def taxonomy_page(request: Request):
 @app.get("/polymarket", response_class=HTMLResponse)
 async def polymarket_page(request: Request):
     return templates.TemplateResponse(request, "polymarket.html")
+
+@app.get("/relationships", response_class=HTMLResponse)
+async def relationships_page(request: Request):
+    return templates.TemplateResponse(request, "relationships.html")
 
 @app.get("/stat-arb", response_class=HTMLResponse)
 @app.get("/guerilla", response_class=HTMLResponse)

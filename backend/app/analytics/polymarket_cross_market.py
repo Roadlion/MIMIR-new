@@ -996,7 +996,7 @@ def execute_polymarket_signal_on_mt5(
     # Check open Polymarket positions (duplicate & max concurrent cap)
     open_pm_positions: List[Dict[str, Any]] = []
     if mt5_connected:
-        all_pos = mt5_exec.get_mt5_positions(magic=POLYMARKET_MT5_MAGIC) or []
+        all_pos = mt5_exec.get_mt5_positions() or []
         open_pm_positions = [p for p in all_pos if int(p.get("magic") or 0) == POLYMARKET_MT5_MAGIC]
         if len(open_pm_positions) >= max_concurrent_positions:
             guard_blocks.append(
@@ -1110,7 +1110,7 @@ def get_polymarket_mt5_positions_and_log(log_path: Optional[Path] = None) -> Dic
     connected = bool(mt5_exec.initialize_mt5())
     positions: List[Dict[str, Any]] = []
     if connected:
-        raw = mt5_exec.get_mt5_positions(magic=POLYMARKET_MT5_MAGIC) or []
+        raw = mt5_exec.get_mt5_positions() or []
         positions = [p for p in raw if int(p.get("magic") or 0) == POLYMARKET_MT5_MAGIC]
 
     log_data = PolymarketMT5ExecutionLog(path=log_path).load()

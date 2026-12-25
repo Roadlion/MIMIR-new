@@ -651,6 +651,55 @@ async def start_sitrep_and_macro_monitor_loop():
         await asyncio.sleep(600)  # Check every 10 minutes
 
 
+async def start_sensor_array_loop():
+    """
+    Lightweight point-in-time snapshot collector:
+      - Polymarket macro + asset strike dislocations: every 25 minutes
+      - Multi-day narrative physics (no LLM cost): every 15 minutes
+      - Physical-world sensors (USGS M>=6.0 + chokepoint news): every 30 minutes
+      - Real yfinance options chains (IV, P/C, skew): once per day
+    """
+    await _interruptible_sleep(110)  # Stagger startup
+    from ..analytics.sensors.polymarket_snapshots import collect_polymarket_snapshot
+    from ..analytics.sensors.options_snapshots import collect_options_snapshots
+    from ..analytics.sensors.narrative_engine import update_narrative_snapshots_live
+    from ..analytics.sensors.physical_sensors import collect_physical_events
+
+    last_pm = 0.0
+    last_phys = 0.0
+    last_opt_date = None
+
+    while not _shutdown_event.is_set():
+        now_t = time.time()
+        try:
+            # 1. Polymarket snapshot (every 25m)
+            if now_t - last_pm >= 1500:
+                res = await asyncio.to_thread(collect_polymarket_snapshot)
+                print(f"[BG_WORKER] Sensor Array — Polymarket snapshot: {res.get('rows', 0)} rows ({res.get('macro_regime', res.get('skipped', ''))})")
+                last_pm = now_t
+
+            # 2. Physical-world events (every 30m)
+            if now_t - last_phys >= 1800:
+                res = await asyncio.to_thread(collect_physical_events)
+                print(f"[BG_WORKER] Sensor Array — Physical events: {res.get('events', 0)}")
+                last_phys = now_t
+
+            # 3. Options chain snapshot (once per UTC day)
+            today_utc = datetime.now(timezone.utc).date()
+            if last_opt_date != today_utc:
+                res = await asyncio.to_thread(collect_options_snapshots)
+                print(f"[BG_WORKER] Sensor Array — Options snapshot: {res.get('rows', 0)} tickers ({res.get('errors', 0)} skipped)")
+                last_opt_date = today_utc
+
+            # 4. Multi-day Narrative physics (every 15m, zero LLM cost)
+            res = await asyncio.to_thread(update_narrative_snapshots_live)
+            print(f"[BG_WORKER] Sensor Array — Narrative physics: {res.get('rows', 0)} rows ({res.get('tickers', 0)} tickers)")
+        except Exception as e:
+            print(f"[BG_WORKER] Error in Sensor Array loop: {e}")
+
+        await _interruptible_sleep(900)  # every 15 minutes
+
+
 def start_background_worker():
     """Initializes and runs the background loops in daemon threads at BELOW_NORMAL CPU priority."""
     apply_low_process_priority()
@@ -669,6 +718,7 @@ def start_background_worker():
     t_paper       = threading.Thread(target=_thread_target, args=(start_paper_trading_loop,), daemon=True)
     t_earnings    = threading.Thread(target=_thread_target, args=(start_earnings_calendar_loop,), daemon=True)
     t_sitrep      = threading.Thread(target=_thread_target, args=(start_sitrep_and_macro_monitor_loop,), daemon=True)
+    t_sensors     = threading.Thread(target=_thread_target, args=(start_sensor_array_loop,), daemon=True)
 
     t_scrape.start()
     t_sentiment.start()
@@ -678,10 +728,11 @@ def start_background_worker():
     t_paper.start()
     t_earnings.start()
     t_sitrep.start()
+    t_sensors.start()
 
     print(
         "[BG_WORKER] MIMIR background threads started:\n"
         "  scrape=5m (incl. EDGAR 8-K + surge detect) | sentiment=15m\n"
-        "  fusion=10m | fundamentals=12h | learning=1h | paper=3m | earnings-cal=24h | sitrep=30m"
+        "  fusion=10m | fundamentals=12h | learning=1h | paper=3m | earnings-cal=24h | sitrep=30m | sensors=15m"
     )
 

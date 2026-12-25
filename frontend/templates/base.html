@@ -60,6 +60,7 @@
                     <div class="nav-dropdown-menu relative lg:absolute w-full lg:w-auto mt-1 lg:mt-0">
                         <a href="/map">Heat Map</a>
                         <a href="/taxonomy">Taxonomy</a>
+                        <a href="/relationships" class="text-amber-300 font-semibold">BMAP Relations</a>
                         <a href="/polymarket" class="text-[#00A6B2] font-semibold">Polymarket</a>
                     </div>
                 </div>
@@ -114,6 +115,9 @@
                         </button>
                     </div>
 
+                    <button id="navUltimatrixBtn" onclick="toggleNavUltimatrix()" title="Gaming Safe — 0% CPU when OFF. Click to toggle Ultimatrix Overnight Alpha Factory" class="px-2.5 py-1 text-xs border border-[#1A2A30] text-[#8BA4A8] bg-[#0A161C] rounded hover:border-[#00E5F2] hover:text-[#00E5F2] font-mono flex items-center gap-1.5 transition-all">
+                        <i class="fas fa-dna text-[#00A6B2]"></i> <span id="navUltimatrixLabel">ULTIMATRIX: OFF</span>
+                    </button>
                     <button onclick="openSitRepModal()" class="px-3 py-1 text-xs border border-[#1E88E5] text-[#1E88E5] bg-[#1E88E5]/10 rounded hover:bg-[#1E88E5]/20 font-mono flex items-center gap-1.5 transition-all shadow-[0_0_12px_rgba(30,136,229,0.2)]">
                         <i class="fas fa-globe text-[#1E88E5]"></i> Sit Rep
                     </button>
@@ -880,6 +884,47 @@
         window.openShutdownModal = openShutdownModal;
         window.closeShutdownModal = closeShutdownModal;
         window.executeMimirShutdown = executeMimirShutdown;
+
+        // Global Ultimatrix Overnight Toggle Pill
+        let _navUltiRunning = false;
+        function _renderNavUltimatrix(data) {
+            const btn = document.getElementById('navUltimatrixBtn');
+            const lbl = document.getElementById('navUltimatrixLabel');
+            if (!btn || !lbl) return;
+            _navUltiRunning = Boolean(data && (data.running || data.is_enabled));
+            if (_navUltiRunning) {
+                btn.className = "px-2.5 py-1 text-xs border border-[#00E5F2]/60 text-[#00E5F2] bg-[#00E5F2]/15 rounded font-mono flex items-center gap-1.5 transition-all shadow-[0_0_12px_rgba(0,229,242,0.25)]";
+                lbl.textContent = `ULTIMATRIX: GEN ${data.current_gen || 0}/${data.total_gens || 48}`;
+            } else {
+                btn.className = "px-2.5 py-1 text-xs border border-[#1A2A30] text-[#8BA4A8] bg-[#0A161C] rounded hover:border-[#00E5F2] hover:text-[#00E5F2] font-mono flex items-center gap-1.5 transition-all";
+                lbl.textContent = "ULTIMATRIX: OFF";
+            }
+        }
+        async function refreshNavUltimatrix() {
+            if (document.hidden) return;
+            try {
+                const res = await fetch('/api/v1/ultimatrix/status');
+                if (res.ok) _renderNavUltimatrix(await res.json());
+            } catch (_) {}
+        }
+        async function toggleNavUltimatrix() {
+            const btn = document.getElementById('navUltimatrixBtn');
+            if (btn) btn.disabled = true;
+            try {
+                const res = await fetch('/api/v1/ultimatrix/toggle', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ enabled: !_navUltiRunning, mode: 'OVERNIGHT_LOOP', generations: 48 })
+                });
+                if (res.ok) _renderNavUltimatrix(await res.json());
+                if (typeof loadUltimatrixDeck === 'function') loadUltimatrixDeck();
+            } finally {
+                if (btn) btn.disabled = false;
+            }
+        }
+        window.toggleNavUltimatrix = toggleNavUltimatrix;
+        refreshNavUltimatrix();
+        setInterval(refreshNavUltimatrix, 15000);
     </script>
 
     {% block scripts %}{% endblock %}

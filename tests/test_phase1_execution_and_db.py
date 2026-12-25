@@ -151,7 +151,9 @@ def test_paper_trader_init_preserves_config_and_risk_parity_sizing():
         captured_order.update(kwargs)
         return {"success": True, "ticket": 999, "price": 100.0, "volume": 10.0, "message": "ok"}
 
-    with patch.object(paper_trader, "get_paper_config", return_value=cfg), \
+    from backend.app.analytics.ultimatrix.runtime_config import DEFAULT_RUNTIME_PARAMS
+    with patch.object(paper_trader, "get_ultimatrix_runtime_params", return_value=dict(DEFAULT_RUNTIME_PARAMS)), \
+         patch.object(paper_trader, "get_paper_config", return_value=cfg), \
          patch.object(paper_trader, "get_terminal_and_account_status", return_value={"connected": True, "trade_allowed": True, "equity": 200000.0}), \
          patch.object(paper_trader, "_get_mt5_live_price", return_value=100.0), \
          patch.object(paper_trader, "get_open_positions", return_value=[]), \
@@ -193,7 +195,9 @@ def test_paper_trader_exit_logging_and_short_pnl_pct():
     }
     open_pos = [{"ticker": "NVDA", "avg_entry_price": 95.0, "volume": 10.0, "price_current": 110.0}]
 
-    with patch.object(paper_trader, "get_paper_config", return_value=cfg), \
+    from backend.app.analytics.ultimatrix.runtime_config import DEFAULT_RUNTIME_PARAMS
+    with patch.object(paper_trader, "get_ultimatrix_runtime_params", return_value=dict(DEFAULT_RUNTIME_PARAMS)), \
+         patch.object(paper_trader, "get_paper_config", return_value=cfg), \
          patch.object(paper_trader, "get_terminal_and_account_status", return_value={"connected": True, "trade_allowed": True, "equity": 100000.0}), \
          patch.object(paper_trader, "get_open_positions", return_value=open_pos), \
          patch.object(paper_trader, "close_position", return_value={"success": True, "ticket": 55, "close_price": 110.0, "volume": 10.0, "profit": 150.0, "message": "closed"}), \
@@ -256,7 +260,9 @@ def test_paper_trader_behavioral_exit_tightening():
     }
     cfg = {"auto_exit_on_hold_days": True, "ignore_market_hours": True, "mt5_magic": 202409}
 
-    with patch.object(paper_trader, "get_paper_config", return_value=cfg), \
+    from backend.app.analytics.ultimatrix.runtime_config import DEFAULT_RUNTIME_PARAMS
+    with patch.object(paper_trader, "get_ultimatrix_runtime_params", return_value=dict(DEFAULT_RUNTIME_PARAMS)), \
+         patch.object(paper_trader, "get_paper_config", return_value=cfg), \
          patch.object(paper_trader, "get_open_positions", return_value=[pos]), \
          patch.object(paper_trader, "get_db_connection_dict", return_value=mock_conn), \
          patch.object(paper_trader, "get_ticker_atr_data", return_value={"atr": 2.0, "atr_pct": 2.0, "sl_pct": 5.0, "tp_pct": 8.0}), \
@@ -340,7 +346,9 @@ def test_paper_trader_tier2_ratchet_and_blackout_bypass():
     def fake_is_allowed(ignore_market_hours=False, for_exits=False):
         return bool(for_exits)
 
-    with patch.object(paper_trader, "get_paper_config", return_value=cfg), \
+    from backend.app.analytics.ultimatrix.runtime_config import DEFAULT_RUNTIME_PARAMS
+    with patch.object(paper_trader, "get_ultimatrix_runtime_params", return_value=dict(DEFAULT_RUNTIME_PARAMS)), \
+         patch.object(paper_trader, "get_paper_config", return_value=cfg), \
          patch.object(paper_trader, "is_execution_allowed", side_effect=fake_is_allowed), \
          patch.object(paper_trader, "get_open_positions", return_value=[pos]), \
          patch.object(paper_trader, "get_db_connection_dict", return_value=mock_conn), \
@@ -367,7 +375,9 @@ def test_war_rig_execution_bounds_tightened_tp():
         "low": [198.0] * 20,
         "close": [200.0] * 20,
     })
-    trig, tp, sl, rr = calculate_war_rig_execution_bounds(df)
+    from backend.app.analytics.ultimatrix.runtime_config import DEFAULT_RUNTIME_PARAMS
+    with patch("backend.app.analytics.war_rig_engine.get_ultimatrix_runtime_params", return_value=dict(DEFAULT_RUNTIME_PARAMS)):
+        trig, tp, sl, rr = calculate_war_rig_execution_bounds(df)
     assert trig == 200.0
     assert rr >= 2.50
     upside_pct = (tp - trig) / trig * 100.0
@@ -419,7 +429,9 @@ def test_warrant_filter_adv_tick_fallback_drift_ttl_and_risk_dict_cursor():
         captured.update(kwargs)
         return {"success": True, "ticket": 101, "price": 50.0, "volume": 100.0, "message": "ok"}
 
-    with patch.object(paper_trader, "get_paper_config", return_value=cfg), \
+    from backend.app.analytics.ultimatrix.runtime_config import DEFAULT_RUNTIME_PARAMS
+    with patch.object(paper_trader, "get_ultimatrix_runtime_params", return_value=dict(DEFAULT_RUNTIME_PARAMS)), \
+         patch.object(paper_trader, "get_paper_config", return_value=cfg), \
          patch.object(paper_trader, "get_terminal_and_account_status", return_value={"connected": True, "trade_allowed": True, "equity": 100000.0}), \
          patch.object(paper_trader, "get_open_positions", return_value=[]), \
          patch("backend.app.services.sector_rotation_service.get_ticker_sector_tailwinds", return_value={"sector_name": "Technology"}), \
@@ -436,7 +448,9 @@ def test_warrant_filter_adv_tick_fallback_drift_ttl_and_risk_dict_cursor():
         assert captured["target_usd"] >= 9000.0
 
     # 4. Stale drift guard rejects & expires >4% runaway setup
-    with patch.object(paper_trader, "get_paper_config", return_value=cfg), \
+    from backend.app.analytics.ultimatrix.runtime_config import DEFAULT_RUNTIME_PARAMS
+    with patch.object(paper_trader, "get_ultimatrix_runtime_params", return_value=dict(DEFAULT_RUNTIME_PARAMS)), \
+         patch.object(paper_trader, "get_paper_config", return_value=cfg), \
          patch.object(paper_trader, "get_terminal_and_account_status", return_value={"connected": True, "trade_allowed": True, "equity": 100000.0}), \
          patch.object(paper_trader, "get_open_positions", return_value=[]), \
          patch("backend.app.services.sector_rotation_service.get_ticker_sector_tailwinds", return_value={"sector_name": "Technology"}), \
@@ -482,5 +496,5 @@ def test_warrant_filter_adv_tick_fallback_drift_ttl_and_risk_dict_cursor():
         assert cnt == 1
         insert_call = mock_sync_cur.execute.call_args_list[-1]
         assert "INSERT INTO" in insert_call.args[0]
-        assert insert_call.args[1][6] == "RATCHET_STOP"
-        assert insert_call.args[1][7] == 46.44
+        assert insert_call.args[1][7] == "RATCHET_STOP"
+        assert insert_call.args[1][8] == 46.44

@@ -61,6 +61,123 @@
         </div>
     </div>
 
+    <!-- Ultimatrix Overnight Alpha Factory Command Deck -->
+    <div class="glass-panel p-6 rounded-xl border border-[#1A2A30] space-y-4">
+        <div class="flex flex-col lg:flex-row justify-between items-start lg:items-center gap-4 border-b border-[#1A2A30] pb-4">
+            <div>
+                <div class="flex items-center gap-2.5">
+                    <h2 class="text-sm font-bold text-[#D6E5E3] uppercase tracking-wider font-mono">
+                        <i class="fas fa-dna mr-1.5 text-[#00E5F2]"></i> Ultimatrix Command Deck
+                    </h2>
+                    <span id="ultiStatusBadge" class="text-[10px] font-mono px-2 py-0.5 rounded bg-[#1A2A30] text-[#8BA4A8]">SLEEPING (0% CPU)</span>
+                    <span id="ultiProcMetrics" class="text-[10px] font-mono text-[#4A6A70]"></span>
+                </div>
+                <p class="text-[11px] text-[#4A6A70] font-mono mt-1">Overnight Alpha &amp; Exit Optimizer &mdash; 6-Island GP Warzone + Crucible Stress Test + Sector News Study</p>
+            </div>
+            <div class="flex flex-wrap items-center gap-2 font-mono text-xs">
+                <select id="ultiModeSelect" class="bg-[#050A0D] border border-[#1A2A30] text-[#D6E5E3] rounded px-2.5 py-1.5 text-xs">
+                    <option value="OVERNIGHT_LOOP">Overnight Loop (48 Gens)</option>
+                    <option value="SINGLE_RUN">Single Sprint (24 Gens)</option>
+                </select>
+                <button id="ultiToggleBtn" onclick="toggleUltimatrixDeck()" class="px-3.5 py-1.5 rounded font-bold border border-[#00E5F2]/50 bg-[#00E5F2]/15 text-[#00E5F2] hover:bg-[#00E5F2]/25 transition-colors">
+                    <i class="fas fa-play mr-1"></i> ENGAGE OVERNIGHT
+                </button>
+                <button onclick="refreshNewsStudy()" class="px-2.5 py-1.5 rounded border border-[#1A2A30] text-[#8BA4A8] hover:border-[#00A6B2] hover:text-[#00E5F2] transition-colors" title="Refresh Sector News Event-Study">
+                    <i class="fas fa-newspaper mr-1"></i> Refresh News Matrix
+                </button>
+                <button onclick="resetUltimatrixDefaults()" class="px-2.5 py-1.5 rounded border border-[#FF5252]/40 text-[#FF5252] hover:bg-[#FF5252]/10 transition-colors" title="Revert War Rig SL/TP/Chandelier to baseline defaults">
+                    <i class="fas fa-undo mr-1"></i> Reset Defaults
+                </button>
+            </div>
+        </div>
+
+        <!-- Progress & Telemetry -->
+        <div class="grid grid-cols-1 md:grid-cols-4 gap-3 font-mono text-xs">
+            <div class="bg-[#04080B] border border-[#1A2A30] rounded p-3 md:col-span-2">
+                <div class="flex justify-between text-[10px] text-[#4A6A70] uppercase mb-1.5">
+                    <span id="ultiPhaseText">PHASE: IDLE</span>
+                    <span id="ultiGenText">GEN 0 / 48</span>
+                </div>
+                <div class="w-full h-2 bg-[#0A161C] rounded overflow-hidden">
+                    <div id="ultiProgressBar" class="h-full bg-gradient-to-r from-[#00A6B2] to-[#00E5F2] transition-all duration-300" style="width: 0%;"></div>
+                </div>
+            </div>
+            <div class="bg-[#04080B] border border-[#1A2A30] rounded p-3">
+                <div class="text-[10px] text-[#4A6A70] uppercase">Best Warzone Fitness</div>
+                <div id="ultiBestFitness" class="text-sm font-bold text-[#00E5F2] mt-0.5">--</div>
+            </div>
+            <div class="bg-[#04080B] border border-[#1A2A30] rounded p-3">
+                <div class="text-[10px] text-[#4A6A70] uppercase">Active War Rig Exits</div>
+                <div id="ultiActiveParams" class="text-[11px] font-bold text-[#D6E5E3] mt-0.5">SL 1.35x | TP 2.50x</div>
+            </div>
+        </div>
+
+        <!-- Survivors & News Matrix Tabs -->
+        <div class="flex items-center gap-2 border-b border-[#1A2A30] pb-2 font-mono text-xs">
+            <button id="tabBtnAlphas" onclick="switchUltiTab('alphas')" class="px-3 py-1 rounded bg-[#00A6B2]/20 text-[#00E5F2] border border-[#00A6B2]/40 font-bold">Evolved Alphas</button>
+            <button id="tabBtnCalib" onclick="switchUltiTab('calib')" class="px-3 py-1 rounded text-[#8BA4A8] border border-transparent hover:border-[#1A2A30]">War Rig Exit Calibrations</button>
+            <button id="tabBtnNews" onclick="switchUltiTab('news')" class="px-3 py-1 rounded text-[#8BA4A8] border border-transparent hover:border-[#1A2A30]">Sector &times; News Signal Matrix</button>
+        </div>
+
+        <div id="ultiTabAlphas" class="overflow-x-auto max-h-72 overflow-y-auto scrollbar-thin">
+            <table class="w-full text-left font-mono text-xs text-[#8BA4A8]">
+                <thead>
+                    <tr class="border-b border-[#1A2A30] text-[#4A6A70] uppercase text-[10px]">
+                        <th class="py-2">Name</th>
+                        <th class="py-2">Formula</th>
+                        <th class="py-2 text-right">Crucible</th>
+                        <th class="py-2 text-right">2xFric Exc</th>
+                        <th class="py-2 text-right">DropMin</th>
+                        <th class="py-2 text-right">Holdout</th>
+                        <th class="py-2 text-center">Status</th>
+                        <th class="py-2 text-right">Actions</th>
+                    </tr>
+                </thead>
+                <tbody id="ultiAlphasBody">
+                    <tr><td colspan="8" class="py-6 text-center text-[#4A6A70]">No Ultimatrix alphas evolved yet. Click ENGAGE OVERNIGHT to start.</td></tr>
+                </tbody>
+            </table>
+        </div>
+
+        <div id="ultiTabCalib" class="hidden overflow-x-auto max-h-72 overflow-y-auto scrollbar-thin">
+            <table class="w-full text-left font-mono text-xs text-[#8BA4A8]">
+                <thead>
+                    <tr class="border-b border-[#1A2A30] text-[#4A6A70] uppercase text-[10px]">
+                        <th class="py-2">Name</th>
+                        <th class="py-2">Calibrated Exits &amp; Thresholds</th>
+                        <th class="py-2 text-right">Warzone Fit</th>
+                        <th class="py-2 text-right">2xFric Mean</th>
+                        <th class="py-2 text-right">Holdout Win%</th>
+                        <th class="py-2 text-center">Status</th>
+                        <th class="py-2 text-right">Action</th>
+                    </tr>
+                </thead>
+                <tbody id="ultiCalibBody">
+                    <tr><td colspan="7" class="py-6 text-center text-[#4A6A70]">No War Rig exit calibrations saved yet.</td></tr>
+                </tbody>
+            </table>
+        </div>
+
+        <div id="ultiTabNews" class="hidden overflow-x-auto max-h-72 overflow-y-auto scrollbar-thin">
+            <table class="w-full text-left font-mono text-xs text-[#8BA4A8]">
+                <thead>
+                    <tr class="border-b border-[#1A2A30] text-[#4A6A70] uppercase text-[10px]">
+                        <th class="py-2">Sector ETF</th>
+                        <th class="py-2">Sub-Category</th>
+                        <th class="py-2">Event Type</th>
+                        <th class="py-2">Source Tier</th>
+                        <th class="py-2 text-right">N</th>
+                        <th class="py-2 text-right">Hit Rate</th>
+                        <th class="py-2 text-right">Weight</th>
+                    </tr>
+                </thead>
+                <tbody id="ultiNewsBody">
+                    <tr><td colspan="7" class="py-6 text-center text-[#4A6A70]">Click Refresh News Matrix to populate Sector &times; News empirical Bayes weights.</td></tr>
+                </tbody>
+            </table>
+        </div>
+    </div>
+
     <!-- Main Alphas List Panel -->
     <div class="glass-panel p-6 rounded-xl border border-[#1A2A30] space-y-4">
         <h2 class="text-xs font-bold text-[#D6E5E3] uppercase tracking-wider font-mono border-b border-[#1A2A30] pb-2 flex justify-between items-center">
@@ -530,6 +647,173 @@
         sessionStorage.setItem('loadedBacktest', JSON.stringify(activeAlpha));
         window.location.href = '/backtest';
     });
+
+    // --- Ultimatrix Command Deck JS ---
+    let _ultiRunning = false;
+    let _ultiCurrentTab = 'alphas';
+
+    function switchUltiTab(tab) {
+        _ultiCurrentTab = tab;
+        ['alphas', 'calib', 'news'].forEach(t => {
+            const panel = document.getElementById('ultiTab' + t.charAt(0).toUpperCase() + t.slice(1));
+            const btn = document.getElementById('tabBtn' + t.charAt(0).toUpperCase() + t.slice(1));
+            const active = (t === tab);
+            if (panel) panel.classList.toggle('hidden', !active);
+            if (btn) {
+                btn.className = active
+                    ? 'px-3 py-1 rounded bg-[#00A6B2]/20 text-[#00E5F2] border border-[#00A6B2]/40 font-bold'
+                    : 'px-3 py-1 rounded text-[#8BA4A8] border border-transparent hover:border-[#1A2A30]';
+            }
+        });
+    }
+    window.switchUltiTab = switchUltiTab;
+
+    function _renderUltiStatus(st) {
+        _ultiRunning = Boolean(st && (st.running || st.is_enabled));
+        const badge = document.getElementById('ultiStatusBadge');
+        const procEl = document.getElementById('ultiProcMetrics');
+        const btn = document.getElementById('ultiToggleBtn');
+        const phaseEl = document.getElementById('ultiPhaseText');
+        const genEl = document.getElementById('ultiGenText');
+        const bar = document.getElementById('ultiProgressBar');
+        const fitEl = document.getElementById('ultiBestFitness');
+        const actEl = document.getElementById('ultiActiveParams');
+
+        const curG = st.current_gen || 0;
+        const totG = st.total_gens || 48;
+        const pct = Math.min(100, Math.round((curG / Math.max(1, totG)) * 100));
+
+        if (_ultiRunning) {
+            badge.textContent = 'RUNNING (IDLE PRIORITY)';
+            badge.className = 'text-[10px] font-mono px-2 py-0.5 rounded bg-[#00E676]/20 text-[#00E676] border border-[#00E676]/40';
+            procEl.textContent = `PID ${st.pid || '--'} | ${st.ram_mb || 0} MB | CPU ${st.cpu_pct || 0}%`;
+            btn.innerHTML = '<i class="fas fa-stop mr-1"></i> STOP FOR GAMING';
+            btn.className = 'px-3.5 py-1.5 rounded font-bold border border-[#FF5252]/60 bg-[#FF5252]/15 text-[#FF5252] hover:bg-[#FF5252]/25 transition-colors';
+        } else {
+            badge.textContent = 'SLEEPING (0% CPU)';
+            badge.className = 'text-[10px] font-mono px-2 py-0.5 rounded bg-[#1A2A30] text-[#8BA4A8]';
+            procEl.textContent = 'Gaming Safe';
+            btn.innerHTML = '<i class="fas fa-play mr-1"></i> ENGAGE OVERNIGHT';
+            btn.className = 'px-3.5 py-1.5 rounded font-bold border border-[#00E5F2]/50 bg-[#00E5F2]/15 text-[#00E5F2] hover:bg-[#00E5F2]/25 transition-colors';
+        }
+        phaseEl.textContent = `PHASE: ${st.current_phase || 'IDLE'} (Cycle ${st.current_cycle || 0})`;
+        genEl.textContent = `GEN ${curG} / ${totG}`;
+        bar.style.width = `${_ultiRunning ? Math.max(5, pct) : 0}%`;
+        fitEl.textContent = st.best_fitness != null ? Number(st.best_fitness).toFixed(3) : '--';
+        if (st.active_runtime_params) {
+            const p = st.active_runtime_params;
+            actEl.textContent = `SL ${Number(p.sl_atr_mult).toFixed(2)}x | TP ${Number(p.tp_atr_mult).toFixed(2)}x | Conv>=${p.war_rig_conviction_threshold}`;
+        }
+    }
+
+    async function loadUltimatrixDeck() {
+        try {
+            const [stRes, candRes, newsRes] = await Promise.all([
+                fetch('/api/v1/ultimatrix/status'),
+                fetch('/api/v1/ultimatrix/candidates?limit=30'),
+                fetch('/api/v1/ultimatrix/news-matrix?limit=40')
+            ]);
+            if (stRes.ok) _renderUltiStatus(await stRes.json());
+            if (candRes.ok) {
+                const cData = await candRes.json();
+                const allCands = cData.candidates || [];
+                const alphas = allCands.filter(c => c.candidate_type === 'ALPHA_FORMULA');
+                const calibs = allCands.filter(c => c.candidate_type === 'WAR_RIG_CALIBRATION');
+
+                const aBody = document.getElementById('ultiAlphasBody');
+                aBody.innerHTML = alphas.length ? alphas.map(c => `
+                    <tr class="border-b border-[#1A2A30]/40 hover:bg-[#0A161C]/60">
+                        <td class="py-2 text-[#D6E5E3] font-bold">${c.name}</td>
+                        <td class="py-2 max-w-xs truncate text-[#00A6B2]" title="${c.formula_expr}">${c.formula_expr}</td>
+                        <td class="py-2 text-right">${c.crucible_score != null ? Number(c.crucible_score).toFixed(3) : '--'}</td>
+                        <td class="py-2 text-right">${c.double_fric_exc != null ? (c.double_fric_exc * 100).toFixed(1) + '%' : '--'}</td>
+                        <td class="py-2 text-right">${c.bag_min_exc != null ? (c.bag_min_exc * 100).toFixed(1) + '%' : '--'}</td>
+                        <td class="py-2 text-right text-[#00E676]">${c.holdout_excess_ret != null ? (c.holdout_excess_ret * 100).toFixed(1) + '%' : '--'}</td>
+                        <td class="py-2 text-center"><span class="px-1.5 py-0.5 rounded text-[9px] bg-[#112228] text-[#00E5F2]">${c.status}</span></td>
+                        <td class="py-2 text-right space-x-1">
+                            <button onclick='simulateUltiFormula(${JSON.stringify(c.formula_expr)})' class="px-2 py-0.5 rounded bg-[#081115] border border-[#1A2A30] hover:border-[#00E5F2] text-[10px]">Simulate</button>
+                            <button onclick="promoteUltiCandidate(${c.id}, 'SHADOW_PAPER')" class="px-2 py-0.5 rounded bg-[#00A6B2]/20 border border-[#00A6B2]/40 text-[#00E5F2] text-[10px]">Paper</button>
+                        </td>
+                    </tr>`).join('') : '<tr><td colspan="8" class="py-6 text-center text-[#4A6A70]">No Ultimatrix alphas evolved yet.</td></tr>';
+
+                const cBody = document.getElementById('ultiCalibBody');
+                cBody.innerHTML = calibs.length ? calibs.map(c => `
+                    <tr class="border-b border-[#1A2A30]/40 hover:bg-[#0A161C]/60">
+                        <td class="py-2 text-[#D6E5E3] font-bold">${c.name}</td>
+                        <td class="py-2 text-[#00A6B2]">${c.formula_expr}</td>
+                        <td class="py-2 text-right">${c.warzone_fitness != null ? Number(c.warzone_fitness).toFixed(3) : '--'}</td>
+                        <td class="py-2 text-right">${c.double_fric_exc != null ? (c.double_fric_exc * 100).toFixed(2) + '%' : '--'}</td>
+                        <td class="py-2 text-right">${c.holdout_win_rate != null ? (c.holdout_win_rate * 100).toFixed(1) + '%' : '--'}</td>
+                        <td class="py-2 text-center"><span class="px-1.5 py-0.5 rounded text-[9px] bg-[#112228] text-[#00E5F2]">${c.status}</span></td>
+                        <td class="py-2 text-right">
+                            <button onclick="promoteUltiCandidate(${c.id}, 'APPLY_RUNTIME_PARAMS')" class="px-2 py-0.5 rounded bg-[#00E676]/20 border border-[#00E676]/40 text-[#00E676] text-[10px]">Apply Exits</button>
+                        </td>
+                    </tr>`).join('') : '<tr><td colspan="7" class="py-6 text-center text-[#4A6A70]">No War Rig exit calibrations saved yet.</td></tr>';
+            }
+            if (newsRes.ok) {
+                const nData = await newsRes.json();
+                const rows = nData.matrix || [];
+                const nBody = document.getElementById('ultiNewsBody');
+                nBody.innerHTML = rows.length ? rows.map(r => `
+                    <tr class="border-b border-[#1A2A30]/40">
+                        <td class="py-1.5 text-[#D6E5E3] font-bold">${r.sector_etf}</td>
+                        <td class="py-1.5">${r.sub_category}</td>
+                        <td class="py-1.5 text-[#00A6B2]">${r.event_type}</td>
+                        <td class="py-1.5">${r.source_tier}</td>
+                        <td class="py-1.5 text-right">${r.sample_count}</td>
+                        <td class="py-1.5 text-right">${(r.hit_rate * 100).toFixed(1)}%</td>
+                        <td class="py-1.5 text-right font-bold ${r.shrunk_weight >= 1.05 ? 'text-[#00E676]' : (r.shrunk_weight < 0.85 ? 'text-[#FF5252]' : 'text-[#8BA4A8]')}">${Number(r.shrunk_weight).toFixed(2)}x</td>
+                    </tr>`).join('') : '<tr><td colspan="7" class="py-6 text-center text-[#4A6A70]">No news study buckets yet. Click Refresh News Matrix.</td></tr>';
+            }
+        } catch (err) {
+            console.warn('Ultimatrix deck load error:', err);
+        }
+    }
+    window.loadUltimatrixDeck = loadUltimatrixDeck;
+
+    async function toggleUltimatrixDeck() {
+        const modeVal = document.getElementById('ultiModeSelect').value;
+        const gens = modeVal === 'SINGLE_RUN' ? 24 : 48;
+        const res = await fetch('/api/v1/ultimatrix/toggle', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ enabled: !_ultiRunning, mode: modeVal, generations: gens })
+        });
+        if (res.ok) _renderUltiStatus(await res.json());
+        if (typeof refreshNavUltimatrix === 'function') refreshNavUltimatrix();
+    }
+    window.toggleUltimatrixDeck = toggleUltimatrixDeck;
+
+    function simulateUltiFormula(formula) {
+        sessionStorage.setItem('loadedBacktest', JSON.stringify({ formula, universe: 'core', style: 'long_short', holding_period: 5, slippage_bps: 10 }));
+        window.location.href = '/backtest';
+    }
+    window.simulateUltiFormula = simulateUltiFormula;
+
+    async function promoteUltiCandidate(id, target) {
+        const res = await fetch(`/api/v1/ultimatrix/promote/${id}`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ target })
+        });
+        if (res.ok) await loadUltimatrixDeck();
+    }
+    window.promoteUltiCandidate = promoteUltiCandidate;
+
+    async function refreshNewsStudy() {
+        await fetch('/api/v1/ultimatrix/news-matrix/refresh', { method: 'POST' });
+        await loadUltimatrixDeck();
+    }
+    window.refreshNewsStudy = refreshNewsStudy;
+
+    async function resetUltimatrixDefaults() {
+        await fetch('/api/v1/ultimatrix/reset-defaults', { method: 'POST' });
+        await loadUltimatrixDeck();
+    }
+    window.resetUltimatrixDefaults = resetUltimatrixDefaults;
+
+    loadUltimatrixDeck();
+    setInterval(() => { if (!document.hidden && _ultiRunning) loadUltimatrixDeck(); }, 8000);
 
 </script>
 {% endblock %}

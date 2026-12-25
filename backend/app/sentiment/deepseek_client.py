@@ -138,6 +138,7 @@ class DeepSeekSentiment:
 
             final_result = {
                 "overall_sentiment": float(result.get("overall_sentiment", 0.0)),
+                "event_type": result.get("event_type"),
                 "assets": validated_assets
             }
 
@@ -243,6 +244,7 @@ class DeepSeekSentiment:
 
                 final_res = {
                     "overall_sentiment": float(item_res.get("overall_sentiment", 0.0)),
+                    "event_type": item_res.get("event_type"),
                     "assets": validated
                 }
                 self._cache[key] = final_res
@@ -372,10 +374,12 @@ RULES:
 6. sentiment_score range [-1.0 to 1.0]. 0.0 = neutral/in-line. direction MUST match score (>0.05: bullish, <-0.05: bearish, else neutral).
 7. Categories: COMMODITY, CURRENCY, EQUITY, BOND, INDEX, ECONOMY, POLICY, RISK, SECTOR.
 8. reasoning: Write exactly 2-3 sentences: (1) what the specific catalyst is, (2) why it matters for THIS asset specifically, (3) the key risk or counterargument to the thesis.
+9. event_type: Classify the primary article archetype as one of: SEC_8K_MATERIAL, EARNINGS_GUIDANCE, CONTRACT_PARTNERSHIP, REGULATORY_FDA, M_AND_A, CAPITAL_RETURN_BUYBACK, MACRO_POLICY, ANALYST_RATING, PRICE_RECAP_OPINION, GENERAL_CORPORATE.
 
 OUTPUT JSON SCHEMA:
 {
   "overall_sentiment": 0.0,
+  "event_type": "MACRO_POLICY",
   "assets": [
     {
       "asset_name": "US Dollar",
@@ -407,6 +411,7 @@ RULES:
 5. sentiment_score range [-1.0 to 1.0]. 0.0 = neutral. direction MUST match score (>0.05: bullish, <-0.05: bearish, else neutral).
 6. Categories: COMMODITY, CURRENCY, EQUITY, BOND, INDEX, ECONOMY, POLICY, RISK, SECTOR.
 7. reasoning: Write exactly 2-3 sentences: (1) what the specific catalyst is, (2) why it matters for THIS asset specifically, (3) the key risk or counterargument to the thesis.
+8. event_type: Classify each article as one of: SEC_8K_MATERIAL, EARNINGS_GUIDANCE, CONTRACT_PARTNERSHIP, REGULATORY_FDA, M_AND_A, CAPITAL_RETURN_BUYBACK, MACRO_POLICY, ANALYST_RATING, PRICE_RECAP_OPINION, GENERAL_CORPORATE.
 
 OUTPUT JSON SCHEMA:
 {
@@ -414,6 +419,7 @@ OUTPUT JSON SCHEMA:
     {
       "article_id": 123,
       "overall_sentiment": 0.0,
+      "event_type": "MACRO_POLICY",
       "assets": [
         {
           "asset_name": "US Dollar",

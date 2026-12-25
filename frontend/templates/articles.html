@@ -70,6 +70,78 @@
 
 {% block content %}
 <div class="max-w-7xl mx-auto space-y-6">
+    <!-- Multi-Day Story Arcs Deck (Sensor Array Fusion) -->
+    <section id="storyArcsDeck" class="rounded-2xl border border-[#1A2A30] bg-gradient-to-br from-[#0A141A] to-[#060B0E] p-4 font-mono">
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-3">
+            <div class="flex items-center gap-2.5 flex-wrap">
+                <span class="px-2 py-0.5 rounded bg-[#00E5F2]/15 border border-[#00E5F2]/40 text-[#00E5F2] text-[10px] font-bold tracking-wider">STORY ARCS</span>
+                <span class="text-sm font-bold text-[#D6E5E3]">Multi-Day Narrative &amp; 3-Way Expectation Deck</span>
+                <span id="arcsMacroBadge" class="text-[10px] text-[#8BA4A8]"></span>
+            </div>
+            <div class="flex items-center gap-2">
+                <button type="button" onclick="loadStoryArcs('TICKER')" class="px-2 py-1 rounded bg-[#111A20] border border-[#1E323A] hover:border-[#00E5F2] text-[10px] text-[#D6E5E3]">Tickers</button>
+                <button type="button" onclick="loadStoryArcs('SECTOR')" class="px-2 py-1 rounded bg-[#111A20] border border-[#1E323A] hover:border-[#00E5F2] text-[10px] text-[#D6E5E3]">Sectors</button>
+                <button type="button" onclick="refreshStoryArcs()" class="px-2 py-1 rounded bg-[#00A6B2]/20 border border-[#00A6B2]/50 hover:bg-[#00A6B2]/35 text-[10px] text-[#00E5F2]">Refresh</button>
+                <a href="/relationships" class="px-2 py-1 rounded bg-amber-500/15 border border-amber-500/40 text-[10px] text-amber-300 hover:bg-amber-500/25">BMAP &rarr;</a>
+            </div>
+        </div>
+        <div id="storyArcsGrid" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-3 text-[11px]">
+            <div class="text-[#4A6A70] col-span-full py-2">Loading active multi-day story arcs...</div>
+        </div>
+    </section>
+    <script>
+        function _arcFmt(v, s='') {
+            if (v === null || v === undefined || Number.isNaN(Number(v))) return '—';
+            const n = Number(v);
+            return `${n >= 0 ? '+' : ''}${n.toFixed(2)}${s}`;
+        }
+        async function loadStoryArcs(tier = 'TICKER') {
+            const grid = document.getElementById('storyArcsGrid');
+            try {
+                const r = await fetch(`/api/v1/sensors/narratives?tier=${encodeURIComponent(tier)}&limit=8`);
+                const d = await r.json();
+                const mp = d.macro_pulse || {};
+                const mb = document.getElementById('arcsMacroBadge');
+                if (mp.macro_regime) {
+                    mb.textContent = `| Macro: ${mp.macro_regime} (FOMC 24h ${_arcFmt(mp.fomc_shock_24h_bps, ' bps')})`;
+                }
+                const arcs = d.arcs || [];
+                if (!arcs.length) {
+                    grid.innerHTML = '<div class="text-[#4A6A70] col-span-full py-2">No narrative snapshots yet. Click Refresh or wait for the 15m Sensor Array loop.</div>';
+                    return;
+                }
+                grid.innerHTML = arcs.map(a => {
+                    const tri = a.expectation_triangle || {};
+                    const stColor = a.stage_label === 'IGNITING' ? 'text-emerald-300 border-emerald-500/40 bg-emerald-500/10'
+                        : a.stage_label === 'BUILDING' ? 'text-cyan-300 border-cyan-500/40 bg-cyan-500/10'
+                        : a.stage_label === 'FADING' ? 'text-rose-300 border-rose-500/40 bg-rose-500/10'
+                        : 'text-slate-300 border-slate-500/40 bg-slate-500/10';
+                    const headline = (a.arc && a.arc.arc_headline) ? a.arc.arc_headline : `${a.article_count_1d || 0} arts/1d · ${a.article_count_7d || 0} arts/7d`;
+                    return `<a href="/relationships?ticker=${encodeURIComponent(a.ticker || 'NVDA')}"
+                        class="block rounded-xl border border-[#1A2A30] bg-[#081115] hover:border-[#00E5F2]/60 p-3 transition">
+                        <div class="flex items-center justify-between mb-1.5">
+                            <span class="font-bold text-white text-sm">${a.ticker || a.thread_key}</span>
+                            <span class="text-[9px] font-bold px-1.5 py-0.5 rounded border ${stColor}">${a.stage_label || 'ACTIVE'}</span>
+                        </div>
+                        <div class="text-[10px] text-[#8BA4A8] truncate mb-2" title="${headline}">${headline}</div>
+                        <div class="grid grid-cols-3 gap-1 text-[9px] border-t border-[#1A2A30] pt-1.5">
+                            <div><div class="text-[#4A6A70]">NEWS</div><div class="font-bold ${(tri.news_sentiment??0)>=0?'text-emerald-400':'text-rose-400'}">${_arcFmt(tri.news_sentiment)}</div></div>
+                            <div><div class="text-[#4A6A70]">OPT IV</div><div class="font-bold text-violet-300">${tri.options_atm_iv != null ? (tri.options_atm_iv*100).toFixed(0)+'%' : '—'}</div></div>
+                            <div><div class="text-[#4A6A70]">PM GAP</div><div class="font-bold text-cyan-300">${_arcFmt(a.pm_news_expectation_gap)}</div></div>
+                        </div>
+                    </a>`;
+                }).join('');
+            } catch (_) {
+                grid.innerHTML = '<div class="text-[#4A6A70] col-span-full py-2">Story Arcs unavailable right now.</div>';
+            }
+        }
+        async function refreshStoryArcs() {
+            await fetch('/api/v1/sensors/narratives/refresh', { method: 'POST' });
+            await loadStoryArcs('TICKER');
+        }
+        document.addEventListener('DOMContentLoaded', () => loadStoryArcs('TICKER'));
+    </script>
+
     <!-- Header Section -->
     <header class="flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div>

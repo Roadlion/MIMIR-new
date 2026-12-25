@@ -52,6 +52,7 @@ class PaperConfigUpdate(BaseModel):
     risk_appetite: Optional[str] = None
     macro_gate_mode: Optional[str] = None
     throttle_level: Optional[int] = None
+    max_daily_drawdown_pct: Optional[float] = None
 
 class ClosePositionPayload(BaseModel):
     ticker: Optional[str] = None

@@ -76,93 +76,108 @@ class BacktestEngine:
         cur.execute(price_sql, (tickers, self.start_date, self.end_date))
         price_rows = cur.fetchall()
         
-        # 3. Fetch direct daily sentiment with lookahead bias prevention
+        # 3. Fetch direct daily sentiment with backfill-safe Point-in-Time (PIT) alignment
         sentiment_sql = f"""
-            WITH adjusted_sentiment AS (
-                SELECT si.ticker, 
+            WITH pit_raw AS (
+                SELECT si.ticker,
+                       si.sentiment_score,
+                       CASE
+                           WHEN si.is_spillover = TRUE AND si.activation_date IS NOT NULL THEN
+                               GREATEST(a.published_ts, COALESCE(si.created_at, a.published_ts), si.activation_date)
+                           WHEN si.created_at IS NOT NULL
+                                AND si.created_at >= a.published_ts
+                                AND (si.created_at - a.published_ts) <= INTERVAL '36 hours' THEN
+                               si.created_at
+                           ELSE
+                               a.published_ts + INTERVAL '30 minutes'
+                       END AS effective_ts
+                FROM {settings.mimir_schema}.mimir_sentiment_impacts si
+                JOIN {settings.mimir_schema}.mimir_raw_articles a ON si.article_id = a.id
+                WHERE si.ticker IN %s
+            ),
+            adjusted_sentiment AS (
+                SELECT ticker, 
                        CASE 
                            -- Crypto (closes at 00:00 UTC)
-                           WHEN si.ticker LIKE '%%-USD' THEN 
-                               (a.published_ts AT TIME ZONE 'UTC')::date
+                           WHEN ticker LIKE '%%-USD' THEN 
+                               (effective_ts AT TIME ZONE 'UTC')::date
                            
                            -- Forex / Commodity (settles at 17:00 NY)
-                           WHEN si.ticker LIKE '%%=X' OR si.ticker LIKE '%%=F' THEN
+                           WHEN ticker LIKE '%%=X' OR ticker LIKE '%%=F' THEN
                                CASE 
-                                   WHEN EXTRACT(HOUR FROM (a.published_ts AT TIME ZONE 'America/New_York')) * 60 + EXTRACT(MINUTE FROM (a.published_ts AT TIME ZONE 'America/New_York')) >= 1020 THEN
-                                       ((a.published_ts AT TIME ZONE 'America/New_York') + INTERVAL '1 day')::date
+                                   WHEN EXTRACT(HOUR FROM (effective_ts AT TIME ZONE 'America/New_York')) * 60 + EXTRACT(MINUTE FROM (effective_ts AT TIME ZONE 'America/New_York')) >= 1020 THEN
+                                       ((effective_ts AT TIME ZONE 'America/New_York') + INTERVAL '1 day')::date
                                    ELSE
-                                       (a.published_ts AT TIME ZONE 'America/New_York')::date
+                                       (effective_ts AT TIME ZONE 'America/New_York')::date
                                END
 
                            -- China (closes at 15:00 Shanghai)
-                           WHEN si.ticker LIKE '%%.SS' OR si.ticker LIKE '%%.SZ' THEN
+                           WHEN ticker LIKE '%%.SS' OR ticker LIKE '%%.SZ' THEN
                                CASE 
-                                   WHEN EXTRACT(HOUR FROM (a.published_ts AT TIME ZONE 'Asia/Shanghai')) * 60 + EXTRACT(MINUTE FROM (a.published_ts AT TIME ZONE 'Asia/Shanghai')) >= 900 THEN
-                                       ((a.published_ts AT TIME ZONE 'Asia/Shanghai') + INTERVAL '1 day')::date
+                                   WHEN EXTRACT(HOUR FROM (effective_ts AT TIME ZONE 'Asia/Shanghai')) * 60 + EXTRACT(MINUTE FROM (effective_ts AT TIME ZONE 'Asia/Shanghai')) >= 900 THEN
+                                       ((effective_ts AT TIME ZONE 'Asia/Shanghai') + INTERVAL '1 day')::date
                                    ELSE
-                                       (a.published_ts AT TIME ZONE 'Asia/Shanghai')::date
+                                       (effective_ts AT TIME ZONE 'Asia/Shanghai')::date
                                END
 
                            -- Korea (closes at 15:30 Seoul)
-                           WHEN si.ticker LIKE '%%.KS' THEN
+                           WHEN ticker LIKE '%%.KS' THEN
                                CASE 
-                                   WHEN EXTRACT(HOUR FROM (a.published_ts AT TIME ZONE 'Asia/Seoul')) * 60 + EXTRACT(MINUTE FROM (a.published_ts AT TIME ZONE 'Asia/Seoul')) >= 930 THEN
-                                       ((a.published_ts AT TIME ZONE 'Asia/Seoul') + INTERVAL '1 day')::date
+                                   WHEN EXTRACT(HOUR FROM (effective_ts AT TIME ZONE 'Asia/Seoul')) * 60 + EXTRACT(MINUTE FROM (effective_ts AT TIME ZONE 'Asia/Seoul')) >= 930 THEN
+                                       ((effective_ts AT TIME ZONE 'Asia/Seoul') + INTERVAL '1 day')::date
                                    ELSE
-                                       (a.published_ts AT TIME ZONE 'Asia/Seoul')::date
+                                       (effective_ts AT TIME ZONE 'Asia/Seoul')::date
                                END
 
                            -- Japan (closes at 15:00 Tokyo)
-                           WHEN si.ticker LIKE '%%.T' THEN
+                           WHEN ticker LIKE '%%.T' THEN
                                CASE 
-                                   WHEN EXTRACT(HOUR FROM (a.published_ts AT TIME ZONE 'Asia/Tokyo')) * 60 + EXTRACT(MINUTE FROM (a.published_ts AT TIME ZONE 'Asia/Tokyo')) >= 900 THEN
-                                       ((a.published_ts AT TIME ZONE 'Asia/Tokyo') + INTERVAL '1 day')::date
+                                   WHEN EXTRACT(HOUR FROM (effective_ts AT TIME ZONE 'Asia/Tokyo')) * 60 + EXTRACT(MINUTE FROM (effective_ts AT TIME ZONE 'Asia/Tokyo')) >= 900 THEN
+                                       ((effective_ts AT TIME ZONE 'Asia/Tokyo') + INTERVAL '1 day')::date
                                    ELSE
-                                       (a.published_ts AT TIME ZONE 'Asia/Tokyo')::date
+                                       (effective_ts AT TIME ZONE 'Asia/Tokyo')::date
                                END
 
                            -- Thailand (closes at 16:30 Bangkok)
-                           WHEN si.ticker LIKE '%%.BK' THEN
+                           WHEN ticker LIKE '%%.BK' THEN
                                CASE 
-                                   WHEN EXTRACT(HOUR FROM (a.published_ts AT TIME ZONE 'Asia/Bangkok')) * 60 + EXTRACT(MINUTE FROM (a.published_ts AT TIME ZONE 'Asia/Bangkok')) >= 990 THEN
-                                       ((a.published_ts AT TIME ZONE 'Asia/Bangkok') + INTERVAL '1 day')::date
+                                   WHEN EXTRACT(HOUR FROM (effective_ts AT TIME ZONE 'Asia/Bangkok')) * 60 + EXTRACT(MINUTE FROM (effective_ts AT TIME ZONE 'Asia/Bangkok')) >= 990 THEN
+                                       ((effective_ts AT TIME ZONE 'Asia/Bangkok') + INTERVAL '1 day')::date
                                    ELSE
-                                       (a.published_ts AT TIME ZONE 'Asia/Bangkok')::date
+                                       (effective_ts AT TIME ZONE 'Asia/Bangkok')::date
                                END
 
                            -- Europe
-                           WHEN si.ticker LIKE '%%.MI' OR si.ticker LIKE '%%.DE' OR si.ticker LIKE '%%.PA' OR si.ticker LIKE '%%.L' OR 
-                                si.ticker LIKE '%%.F' OR si.ticker LIKE '%%.VI' OR si.ticker LIKE '%%.AS' OR si.ticker LIKE '%%.MC' THEN
+                           WHEN ticker LIKE '%%.MI' OR ticker LIKE '%%.DE' OR ticker LIKE '%%.PA' OR ticker LIKE '%%.L' OR 
+                                ticker LIKE '%%.F' OR ticker LIKE '%%.VI' OR ticker LIKE '%%.AS' OR ticker LIKE '%%.MC' THEN
                                CASE 
-                                   WHEN si.ticker LIKE '%%.L' THEN
+                                   WHEN ticker LIKE '%%.L' THEN
                                        CASE 
-                                           WHEN EXTRACT(HOUR FROM (a.published_ts AT TIME ZONE 'Europe/London')) * 60 + EXTRACT(MINUTE FROM (a.published_ts AT TIME ZONE 'Europe/London')) >= 990 THEN
-                                               ((a.published_ts AT TIME ZONE 'Europe/London') + INTERVAL '1 day')::date
+                                           WHEN EXTRACT(HOUR FROM (effective_ts AT TIME ZONE 'Europe/London')) * 60 + EXTRACT(MINUTE FROM (effective_ts AT TIME ZONE 'Europe/London')) >= 990 THEN
+                                               ((effective_ts AT TIME ZONE 'Europe/London') + INTERVAL '1 day')::date
                                            ELSE
-                                               (a.published_ts AT TIME ZONE 'Europe/London')::date
+                                               (effective_ts AT TIME ZONE 'Europe/London')::date
                                        END
                                    ELSE
                                        CASE 
-                                           WHEN EXTRACT(HOUR FROM (a.published_ts AT TIME ZONE 'Europe/Paris')) * 60 + EXTRACT(MINUTE FROM (a.published_ts AT TIME ZONE 'Europe/Paris')) >= 1050 THEN
-                                               ((a.published_ts AT TIME ZONE 'Europe/Paris') + INTERVAL '1 day')::date
+                                           WHEN EXTRACT(HOUR FROM (effective_ts AT TIME ZONE 'Europe/Paris')) * 60 + EXTRACT(MINUTE FROM (effective_ts AT TIME ZONE 'Europe/Paris')) >= 1050 THEN
+                                               ((effective_ts AT TIME ZONE 'Europe/Paris') + INTERVAL '1 day')::date
                                            ELSE
-                                               (a.published_ts AT TIME ZONE 'Europe/Paris')::date
+                                               (effective_ts AT TIME ZONE 'Europe/Paris')::date
                                        END
                                END
 
                            -- Default: US (closes at 16:00 Eastern)
                            ELSE
                                CASE 
-                                   WHEN EXTRACT(HOUR FROM (a.published_ts AT TIME ZONE 'America/New_York')) * 60 + EXTRACT(MINUTE FROM (a.published_ts AT TIME ZONE 'America/New_York')) >= 960 THEN
-                                       ((a.published_ts AT TIME ZONE 'America/New_York') + INTERVAL '1 day')::date
+                                   WHEN EXTRACT(HOUR FROM (effective_ts AT TIME ZONE 'America/New_York')) * 60 + EXTRACT(MINUTE FROM (effective_ts AT TIME ZONE 'America/New_York')) >= 960 THEN
+                                       ((effective_ts AT TIME ZONE 'America/New_York') + INTERVAL '1 day')::date
                                    ELSE
-                                       (a.published_ts AT TIME ZONE 'America/New_York')::date
+                                       (effective_ts AT TIME ZONE 'America/New_York')::date
                                END
                        END AS date,
-                       si.sentiment_score
-                FROM {settings.mimir_schema}.mimir_sentiment_impacts si
-                JOIN {settings.mimir_schema}.mimir_raw_articles a ON si.article_id = a.id
-                WHERE si.ticker IN %s
+                       sentiment_score
+                FROM pit_raw
             )
             SELECT ticker, date, AVG(sentiment_score) AS sentiment_score
             FROM adjusted_sentiment
@@ -356,6 +371,13 @@ class BacktestEngine:
         self.dfs['pro_retail_div'] = (self.dfs['sentiment'] - self.dfs['social_chatter']).fillna(0.0)
         self.dfs['vol_sent_mismatch'] = np.sign(self.dfs['sentiment']) * np.sign(self.dfs['volume'] / (self.dfs['volume'].rolling(20).mean() + 1e-15) - 1.0)
         self.dfs['panic_score'] = np.where(self.dfs['sentiment'] < -0.4, 0.8, 0.0)
+
+        # Inject full Ultimatrix 69-feature causal zoo for FormulaParser & /alphas
+        try:
+            from .ultimatrix.feature_zoo import inject_ultimatrix_features_into_dfs
+            inject_ultimatrix_features_into_dfs(self.dfs, self.active_mask)
+        except Exception as uz_err:
+            print(f"[BACKTESTER] Ultimatrix feature injection skipped: {uz_err}")
 
     def run(self, formula: str, holding_period: int = 1, slippage_bps: float = 5.0, 
             style: str = 'long_short', portfolio_size: Optional[int] = None) -> Dict[str, Any]:

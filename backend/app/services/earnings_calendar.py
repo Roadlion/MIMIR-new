@@ -168,73 +168,120 @@ def refresh_earnings_calendar(tickers: List[str], conn=None) -> int:
     """
     Fetches upcoming earnings dates for the given tickers and upserts
     them into mimir_earnings_calendar.
+
+    Never holds a PostgreSQL transaction open across slow yfinance HTTP calls
+    (prevents `idle_in_transaction_session_timeout` disconnects).
     Returns the number of rows upserted.
     """
-    close_conn = False
-    if conn is None:
-        conn = get_db_connection()
-        close_conn = True
-
-    _ensure_table(conn)
-    cur = conn.cursor()
-    upserted = 0
-
     # Filter out ISIN-format, structured product, and non-equity tickers before hitting yfinance
     valid_tickers = [t for t in filter_yfinance_tickers(tickers) if _is_equity_for_earnings(t)]
     skipped = len(tickers) - len(valid_tickers)
     if skipped > 0:
         logger.debug(f"[EARNINGS_CAL] Skipped {skipped} non-equity tickers (ISINs/crypto/futures/indices).")
 
-    try:
-        cur.execute(
-            f"SELECT DISTINCT ticker FROM {_SCHEMA}.mimir_earnings_calendar "
-            f"WHERE fetched_at >= NOW() - INTERVAL '12 hours'"
-        )
-        recently_fetched = {r[0].upper() for r in cur.fetchall() if r[0]}
-        valid_tickers = [t for t in valid_tickers if t.upper() not in recently_fetched]
-    except Exception:
-        pass
+    def _safe_rollback(c):
+        try:
+            if c is not None and not getattr(c, "closed", 0):
+                c.rollback()
+        except Exception:
+            pass
 
+    def _safe_close_cur(cr):
+        try:
+            if cr is not None and not getattr(cr, "closed", False):
+                cr.close()
+        except Exception:
+            pass
+
+    # Phase 1: Ensure table & read recently_fetched, then release/commit BEFORE network I/O
+    read_conn = conn if conn is not None else get_db_connection()
+    close_read_conn = conn is None
+    cur = None
+    try:
+        _ensure_table(read_conn)
+        cur = read_conn.cursor()
+        try:
+            cur.execute(
+                f"SELECT DISTINCT ticker FROM {_SCHEMA}.mimir_earnings_calendar "
+                f"WHERE fetched_at >= NOW() - INTERVAL '12 hours'"
+            )
+            recently_fetched = {r[0].upper() for r in cur.fetchall() if r[0]}
+            valid_tickers = [t for t in valid_tickers if t.upper() not in recently_fetched]
+        except Exception:
+            _safe_rollback(read_conn)
+        try:
+            if not getattr(read_conn, "closed", 0):
+                read_conn.commit()
+        except Exception:
+            _safe_rollback(read_conn)
+    finally:
+        _safe_close_cur(cur)
+        if close_read_conn:
+            try:
+                read_conn.close()
+            except Exception:
+                pass
+
+    # Phase 2: Perform ALL slow yfinance HTTP calls with ZERO open DB transaction
+    results = []
     for ticker in valid_tickers:
         try:
             result = _fetch_earnings_date_yf(ticker)
-            if not result:
-                continue
-
-            cur.execute(f"""
-                INSERT INTO {_SCHEMA}.mimir_earnings_calendar
-                    (ticker, earnings_date, earnings_time, estimated_eps, confirmed, source, fetched_at)
-                VALUES (%s, %s, %s, %s, FALSE, %s, NOW())
-                ON CONFLICT (ticker, earnings_date) DO UPDATE
-                    SET earnings_time  = EXCLUDED.earnings_time,
-                        estimated_eps  = COALESCE(EXCLUDED.estimated_eps, {_SCHEMA}.mimir_earnings_calendar.estimated_eps),
-                        source         = EXCLUDED.source,
-                        fetched_at     = NOW()
-            """, (
-                result["ticker"],
-                result["earnings_date"],
-                result["earnings_time"],
-                result["estimated_eps"],
-                result["source"],
-            ))
-            upserted += cur.rowcount
-
+            if result:
+                results.append(result)
         except Exception as e:
-            logger.warning(f"[EARNINGS_CAL] Upsert failed for {ticker}: {e}")
-            conn.rollback()
-            # Re-establish cursor after rollback
-            cur = conn.cursor()
-            continue
+            logger.debug(f"[EARNINGS_CAL] Fetch failed for {ticker}: {e}")
 
+    if not results:
+        logger.info(f"[EARNINGS_CAL] Refreshed 0 earnings dates for {len(tickers)} tickers.")
+        return 0
+
+    # Phase 3: Open a fresh short transaction solely to upsert collected results
+    write_conn = conn if conn is not None else get_db_connection()
+    close_write_conn = conn is None
+    upserted = 0
+    cur = None
     try:
-        conn.commit()
-    except Exception as e:
-        logger.error(f"[EARNINGS_CAL] Final commit failed: {e}")
-        conn.rollback()
+        cur = write_conn.cursor()
+        for result in results:
+            try:
+                cur.execute(f"""
+                    INSERT INTO {_SCHEMA}.mimir_earnings_calendar
+                        (ticker, earnings_date, earnings_time, estimated_eps, confirmed, source, fetched_at)
+                    VALUES (%s, %s, %s, %s, FALSE, %s, NOW())
+                    ON CONFLICT (ticker, earnings_date) DO UPDATE
+                        SET earnings_time  = EXCLUDED.earnings_time,
+                            estimated_eps  = COALESCE(EXCLUDED.estimated_eps, {_SCHEMA}.mimir_earnings_calendar.estimated_eps),
+                            source         = EXCLUDED.source,
+                            fetched_at     = NOW()
+                """, (
+                    result["ticker"],
+                    result["earnings_date"],
+                    result["earnings_time"],
+                    result["estimated_eps"],
+                    result["source"],
+                ))
+                upserted += cur.rowcount
+            except Exception as e:
+                logger.warning(f"[EARNINGS_CAL] Upsert failed for {result.get('ticker')}: {e}")
+                _safe_rollback(write_conn)
+                if getattr(write_conn, "closed", 0):
+                    break
+                cur = write_conn.cursor()
 
-    cur.close()
-    if close_conn:
-        conn.close()
+        try:
+            if not getattr(write_conn, "closed", 0):
+                write_conn.commit()
+        except Exception as e:
+            logger.error(f"[EARNINGS_CAL] Final commit failed: {e}")
+            _safe_rollback(write_conn)
+    finally:
+        _safe_close_cur(cur)
+        if close_write_conn:
+            try:
+                write_conn.close()
+            except Exception:
+                pass
 
     logger.info(f"[EARNINGS_CAL] Refreshed {upserted} earnings dates for {len(tickers)} tickers.")
     return upserted

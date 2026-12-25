@@ -27,6 +27,10 @@ from backend.app.analytics.mt5_bridge import (
     MIMIR_MAGIC,
     STAT_ARB_MAGIC
 )
+from backend.app.analytics.ultimatrix.runtime_config import (
+    get_ultimatrix_runtime_params,
+    update_ultimatrix_runtime_params,
+)
 
 settings = get_settings()
 
@@ -295,7 +299,8 @@ def init_paper_trading_db(force: bool = False):
             ADD COLUMN IF NOT EXISTS active_strategies JSONB DEFAULT '["war_rig"]'::jsonb,
             ADD COLUMN IF NOT EXISTS risk_appetite VARCHAR(20) DEFAULT 'BALANCED',
             ADD COLUMN IF NOT EXISTS macro_gate_mode VARCHAR(20) DEFAULT 'STRICT',
-            ADD COLUMN IF NOT EXISTS throttle_level INTEGER DEFAULT 5;
+            ADD COLUMN IF NOT EXISTS throttle_level INTEGER DEFAULT 5,
+            ADD COLUMN IF NOT EXISTS max_daily_drawdown_pct FLOAT DEFAULT 1.5;
         """)
 
         # Seed default row if empty (do not overwrite user-configured settings on restart)
@@ -387,6 +392,7 @@ def get_paper_config() -> Dict[str, Any]:
                    COALESCE(risk_appetite, 'BALANCED') as risk_appetite,
                    COALESCE(macro_gate_mode, 'STRICT') as macro_gate_mode,
                    COALESCE(throttle_level, 5) as throttle_level,
+                   COALESCE(max_daily_drawdown_pct, 1.5) as max_daily_drawdown_pct,
                    updated_at
             FROM {settings.mimir_schema}.mimir_paper_trading_config
             ORDER BY id ASC LIMIT 1
@@ -420,6 +426,8 @@ def get_paper_config() -> Dict[str, Any]:
                 res["macro_gate_mode"] = "STRICT"
             if res.get("throttle_level") is None:
                 res["throttle_level"] = 5
+            if res.get("max_daily_drawdown_pct") is None:
+                res["max_daily_drawdown_pct"] = 1.5
             return res
         return {
             "is_enabled": True,
@@ -444,7 +452,8 @@ def get_paper_config() -> Dict[str, Any]:
             "max_position_equity_pct": 10.0,
             "risk_appetite": "BALANCED",
             "macro_gate_mode": "STRICT",
-            "throttle_level": 5
+            "throttle_level": 5,
+            "max_daily_drawdown_pct": 1.5
         }
     finally:
         cur.close()
@@ -474,6 +483,8 @@ def _sanitize_risk_updates(updates: Dict[str, Any]) -> Dict[str, Any]:
         clean["macro_gate_mode"] = mg if mg in {"STRICT", "CAUTIOUS", "BYPASS"} else "STRICT"
     if clean.get("throttle_level") is not None:
         clean["throttle_level"] = max(1, min(11, int(clean["throttle_level"])))
+    if clean.get("max_daily_drawdown_pct") is not None:
+        clean["max_daily_drawdown_pct"] = max(0.75, min(5.0, float(clean["max_daily_drawdown_pct"])))
     return clean
 
 
@@ -511,6 +522,7 @@ def update_paper_config(updates: Dict[str, Any]) -> Dict[str, Any]:
                 risk_appetite = COALESCE(%s, risk_appetite),
                 macro_gate_mode = COALESCE(%s, macro_gate_mode),
                 throttle_level = COALESCE(%s, throttle_level),
+                max_daily_drawdown_pct = COALESCE(%s, max_daily_drawdown_pct),
                 updated_at = NOW()
             WHERE id = (SELECT id FROM {schema}.mimir_paper_trading_config ORDER BY id ASC LIMIT 1)
         """, (
@@ -537,9 +549,15 @@ def update_paper_config(updates: Dict[str, Any]) -> Dict[str, Any]:
             updates.get("max_adv_pct"),
             updates.get("risk_appetite"),
             updates.get("macro_gate_mode"),
-            updates.get("throttle_level")
+            updates.get("throttle_level"),
+            updates.get("max_daily_drawdown_pct")
         ))
         conn.commit()
+        if updates.get("max_daily_drawdown_pct") is not None:
+            try:
+                update_ultimatrix_runtime_params({"max_daily_drawdown_pct": float(updates["max_daily_drawdown_pct"])})
+            except Exception:
+                pass
         return get_paper_config()
     except Exception as e:
         conn.rollback()
@@ -666,12 +684,16 @@ def execute_single_paper_trade(
     ALLOWED_CATALYSTS = {
         "WAR_RIG_CONVERGENCE",
         "STAT_ARB_PAIR",
+        "ULTIMATRIX_ALPHA",
         "TRAILING_STOP",
         "STOP_LOSS",
         "PROFIT_RATCHET",
         "TIME_DECAY_EXIT"
     }
     is_exit = signal_type in ("SELL", "CLOSE", "EXIT")
+    is_short_entry = (signal_type == "SHORT")
+    is_long_entry = (signal_type == "BUY")
+    is_entry = is_long_entry or is_short_entry
     if not force and not is_exit and catalyst_type not in ALLOWED_CATALYSTS:
         return {
             "success": False,
@@ -712,15 +734,15 @@ def execute_single_paper_trade(
     max_positions_per_sector = int(config.get("max_positions_per_sector", 2))
     max_sector_exposure_pct = float(config.get("max_sector_exposure_pct", 25.0))
 
-    if signal_type == "BUY" and ticker in open_tickers:
+    if is_entry and ticker in open_tickers:
         return {"success": False, "status": "ALREADY_HELD", "message": f"Position in {ticker} is already active in MT5."}
-    if signal_type == "BUY" and len(open_tickers) >= max_open_pos and not force:
+    if is_entry and len(open_tickers) >= max_open_pos and not force:
         return {"success": False, "status": "MAX_POSITIONS_REACHED", "message": f"Portfolio concurrency limit ({max_open_pos} positions) reached."}
     if is_exit and ticker not in open_tickers:
         return {"success": False, "status": "NOT_HELD", "message": f"Cannot exit {ticker}: not currently held in MT5."}
 
     # Institutional Portfolio Composition & Sector Concentration Gate
-    if signal_type == "BUY" and not force:
+    if is_entry and not force:
         composition = get_active_portfolio_composition(open_positions=open_positions, config=config, conn=conn)
         from backend.app.services.sector_rotation_service import get_ticker_sector_tailwinds
         sec_info = get_ticker_sector_tailwinds(ticker, conn=conn)
@@ -779,15 +801,15 @@ def execute_single_paper_trade(
 
         # Trigger-price drift & invalidation guard: avoid chasing stale or breached setups
         if not force and not is_exit and trigger_price > 0:
-            live_px = _get_mt5_live_price(ticker, is_buy=(signal_type == "BUY"))
+            live_px = _get_mt5_live_price(ticker, is_buy=is_long_entry)
             if live_px is not None:
                 drift_reject_reason = None
-                if signal_type == "BUY":
+                if is_long_entry:
                     if live_px > trigger_price * 1.04:
                         drift_reject_reason = f"Live price ${live_px:.2f} drifted >4.0% above signal trigger ${trigger_price:.2f}"
                     elif stop_loss and live_px <= stop_loss:
                         drift_reject_reason = f"Live price ${live_px:.2f} already breached signal stop ${stop_loss:.2f}"
-                elif signal_type == "SELL":
+                elif is_short_entry:
                     if live_px < trigger_price * 0.96:
                         drift_reject_reason = f"Live price ${live_px:.2f} drifted >4.0% below signal trigger ${trigger_price:.2f}"
                     elif stop_loss and live_px >= stop_loss:
@@ -803,20 +825,37 @@ def execute_single_paper_trade(
                         conn.commit()
                     return {"success": False, "status": "STALE_DRIFT_REJECTED", "message": drift_reject_reason}
 
-        # Dynamic SL / TP calculation (computed prior to sizing for risk parity per share)
+        # Unified SL / TP calculation (guaranteed exact parity between risk-parity sizing & MT5 order price)
         if stop_loss and trigger_price > 0:
-            trade_sl_pct = abs(trigger_price - stop_loss) / trigger_price * 100.0
-            trade_sl_pct = max(3.5, min(7.5, trade_sl_pct))
+            raw_sl_pct = abs(trigger_price - stop_loss) / trigger_price * 100.0
+            trade_sl_pct = max(2.5, min(10.0, raw_sl_pct))
+            if abs(trade_sl_pct - raw_sl_pct) > 0.01:
+                stop_loss = round(
+                    trigger_price * (1.0 + trade_sl_pct / 100.0) if is_short_entry else trigger_price * (1.0 - trade_sl_pct / 100.0),
+                    2,
+                )
         else:
             trade_sl_pct, _ = get_ticker_atr_bounds(ticker, trigger_price, cur=cur)
 
         if target_price and trigger_price > 0:
-            trade_tp_pct = abs(target_price - trigger_price) / trigger_price * 100.0
-            trade_tp_pct = max(6.0, min(12.5, trade_tp_pct))
+            raw_tp_pct = abs(target_price - trigger_price) / trigger_price * 100.0
+            trade_tp_pct = max(5.0, min(25.0, raw_tp_pct))
+            if abs(trade_tp_pct - raw_tp_pct) > 0.01:
+                target_price = round(
+                    trigger_price * (1.0 - trade_tp_pct / 100.0) if is_short_entry else trigger_price * (1.0 + trade_tp_pct / 100.0),
+                    2,
+                )
         else:
             _, trade_tp_pct = get_ticker_atr_bounds(ticker, trigger_price, cur=cur)
 
-        trade_tp_pct = max(trade_tp_pct, round(trade_sl_pct * 1.67, 2))
+        min_req_tp_pct = round(trade_sl_pct * 1.67, 2)
+        if trade_tp_pct < min_req_tp_pct:
+            trade_tp_pct = min_req_tp_pct
+            if target_price and trigger_price > 0:
+                target_price = round(
+                    trigger_price * (1.0 - trade_tp_pct / 100.0) if is_short_entry else trigger_price * (1.0 + trade_tp_pct / 100.0),
+                    2,
+                )
 
         # Position Sizing (Fixed USD vs Volatility-Parity / Fixed Risk Budget)
         size_type = config.get("position_size_type", "RISK_PARITY")
@@ -860,6 +899,16 @@ def execute_single_paper_trade(
             # 4. Single Position Concentration Cap (default 10% equity)
             max_equity_pct = float(config.get("max_position_equity_pct", 10.0)) / 100.0
             trade_alloc = min(trade_alloc, account_equity * max_equity_pct)
+
+            # 4b. Hard Single-Trade Tail-Risk Cap (prevents one stop-loss like -$684 from wiping out a month of winners)
+            try:
+                _rt_cap = get_ultimatrix_runtime_params()
+                max_trade_risk_pct = float(_rt_cap.get("max_single_trade_risk_pct", 0.5)) / 100.0
+                if max_trade_risk_pct > 0 and sl_fraction > 0:
+                    max_alloc_by_risk = (account_equity * max_trade_risk_pct) / sl_fraction
+                    trade_alloc = min(trade_alloc, max_alloc_by_risk)
+            except Exception:
+                pass
 
             # 5. ADV Liquidity Cap (default 1.0% of 20-day Average Daily Dollar Volume)
             # Note: v_mimir_daily_ohlcv may hold MT5 tick volume (<50k/day); fall back to yfinance real share volume if detected.
@@ -915,9 +964,10 @@ def execute_single_paper_trade(
             order_res = close_position(ticker=ticker)
         else:
             order_comment = f"MIMIR:{signal_id}" if signal_id else f"MIMIR:{ticker}"
+            mt5_action = "SELL" if is_short_entry else signal_type
             order_res = send_market_order(
                 ticker=ticker,
-                action=signal_type,
+                action=mt5_action,
                 target_usd=trade_alloc,
                 fixed_quantity=fixed_quantity,
                 sl_pct=trade_sl_pct,
@@ -938,13 +988,18 @@ def execute_single_paper_trade(
             exit_reason = (catalyst_type or 'ALERT_EXIT') if is_exit else 'ALERT_EXECUTION'
             realized_pnl = float(order_res.get("profit", 0.0)) if is_exit else None
             logged_entry_price = orig_entry_price if (is_exit and orig_entry_price > 0) else exec_price
+            logged_pnl_pct = (
+                round(((exec_price - logged_entry_price) / logged_entry_price) * 100.0, 4)
+                if (is_exit and logged_entry_price > 0 and exec_price > 0)
+                else None
+            )
 
             # Insert into paper trade log
             cur.execute(f"""
                 INSERT INTO {schema}.mimir_paper_trade_log
-                (signal_id, ticker, action, entry_price, exit_price, quantity, entry_time, exit_time, exit_reason, realized_pnl, notes, mt5_ticket)
-                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
-            """, (signal_id, ticker, signal_type, logged_entry_price, exec_price if is_exit else None, exec_vol, now_local, now_local if is_exit else None, exit_reason, realized_pnl, reason, mt5_ticket))
+                (signal_id, ticker, action, entry_price, exit_price, quantity, entry_time, exit_time, exit_reason, realized_pnl, realized_pnl_pct, notes, mt5_ticket)
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+            """, (signal_id, ticker, signal_type, logged_entry_price, exec_price if is_exit else None, exec_vol, now_local, now_local if is_exit else None, exit_reason, realized_pnl, logged_pnl_pct, reason, mt5_ticket))
 
             # Insert into paper portfolio
             cur.execute(f"""
@@ -1124,12 +1179,14 @@ def auto_execute_pending_alerts() -> Dict[str, Any]:
             ALLOWED_CYCLE_CATALYSTS = {
                 "WAR_RIG_CONVERGENCE",
                 "STAT_ARB_PAIR",
+                "ULTIMATRIX_ALPHA",
                 "TRAILING_STOP",
                 "STOP_LOSS",
                 "PROFIT_RATCHET",
                 "TIME_DECAY_EXIT"
             }
             is_exit_signal = signal_type in ("SELL", "CLOSE", "EXIT")
+            is_entry_signal = signal_type in ("BUY", "SHORT")
             if not is_exit_signal and cat_type not in ALLOWED_CYCLE_CATALYSTS:
                 continue
 
@@ -1139,16 +1196,16 @@ def auto_execute_pending_alerts() -> Dict[str, Any]:
 
             # Conviction threshold check
             conviction = float(alert.get("conviction_score") or 0.5)
-            if conviction < min_conviction:
+            if not is_exit_signal and conviction < min_conviction:
                 continue
 
-            # Prevent duplicate position stacking for BUY
-            if signal_type == "BUY" and ticker in open_tickers:
+            # Prevent duplicate position stacking for BUY/SHORT
+            if is_entry_signal and ticker in open_tickers:
                 continue
 
             # Check open positions limit
-            if signal_type == "BUY" and len(open_tickers) >= max_open_pos:
-                print(f"[PAPER_TRADER] Portfolio concurrency limit reached ({len(open_tickers)}/{max_open_pos} positions). Ending BUY execution sweep.")
+            if is_entry_signal and len(open_tickers) >= max_open_pos:
+                print(f"[PAPER_TRADER] Portfolio concurrency limit reached ({len(open_tickers)}/{max_open_pos} positions). Ending execution sweep.")
                 break
 
             # Rate Pacing Gate: Enforce fund-wide daily trade limit (5/day) and ticker debounce (1/ticker/24h)
@@ -1230,7 +1287,7 @@ def sync_closed_mt5_deals_to_db(
     try:
         schema = settings.mimir_schema
         cur.execute(f"""
-            SELECT b.ticker, b.entry_price, b.quantity, b.entry_time, b.mt5_ticket, b.user_id, b.strategy_name
+            SELECT b.ticker, b.entry_price, b.quantity, b.entry_time, b.mt5_ticket, b.user_id, b.strategy_name, b.signal_id
             FROM {schema}.mimir_paper_trade_log b
             WHERE b.mt5_ticket IS NOT NULL
               AND b.action IN ('BUY', 'LONG')
@@ -1254,6 +1311,7 @@ def sync_closed_mt5_deals_to_db(
             entry_time = row["entry_time"] if isinstance(row, dict) else row[3]
             user_id = (row["user_id"] if isinstance(row, dict) else row[5]) or 1
             strategy_name = (row["strategy_name"] if isinstance(row, dict) else row[6]) or "war_rig"
+            linked_signal_id = row.get("signal_id") if isinstance(row, dict) else (row[7] if len(row) > 7 else None)
 
             exit_price = float(deal.get("exit_price", 0.0))
             realized_pnl = float(deal.get("net_pnl", deal.get("realized_pnl", 0.0)))
@@ -1276,11 +1334,11 @@ def sync_closed_mt5_deals_to_db(
 
             cur.execute(f"""
                 INSERT INTO {schema}.mimir_paper_trade_log
-                (ticker, action, entry_price, exit_price, quantity, entry_time, exit_time,
+                (signal_id, ticker, action, entry_price, exit_price, quantity, entry_time, exit_time,
                  exit_reason, realized_pnl, realized_pnl_pct, notes, user_id, mt5_ticket, mt5_deal_id, strategy_name)
-                VALUES (%s, 'SELL', %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                VALUES (%s, %s, 'SELL', %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
             """, (
-                ticker, entry_price, exit_price, qty, entry_time, exit_dt,
+                linked_signal_id, ticker, entry_price, exit_price, qty, entry_time, exit_dt,
                 exit_reason, realized_pnl, realized_pnl_pct,
                 deal.get("notes") or f"Synced MT5 {exit_reason}",
                 user_id, ticket, deal.get("deal_id"), strategy_name
@@ -1403,41 +1461,43 @@ def process_paper_position_exits() -> Dict[str, Any]:
                         except Exception:
                             pass
 
-                # 3. Dynamic Volatility-Adaptive Triggers (tightened to eliminate mid-profit dead zone)
-                # Tier 1 (Breakeven Lock): max(4.0%, 1.2 * ATR%) -> lock +0.5%
-                # Tier 2 (Mid-Profit Lock): max(5.2%, 1.5 * ATR%) -> lock max(+0.65 ATR, +45% of peak open gain)
-                # Tier 3 (Chandelier Trail): max(7.5%, 2.2 * ATR%) -> trail max(+1.0 ATR, Peak - 1.25 ATR)
+                # 3. Dynamic Volatility-Adaptive Triggers (calibrated via Ultimatrix runtime_config)
+                rt = get_ultimatrix_runtime_params()
                 peak_gain_pct = ((peak_price - entry_price) / entry_price) * 100.0 if is_buy else ((entry_price - peak_price) / entry_price) * 100.0
                 effective_gain_pct = max(gain_pct, peak_gain_pct)
 
-                t1_trigger = max(4.0, 1.2 * atr_pct)
-                t2_trigger = max(5.2, 1.5 * atr_pct)
-                t3_trigger = max(7.5, 2.2 * atr_pct)
+                t1_trigger = max(float(rt.get("chandelier_t1_min_pct", 4.0)), float(rt.get("chandelier_t1_atr_mult", 1.2)) * atr_pct)
+                t2_trigger = max(float(rt.get("chandelier_t2_min_pct", 5.2)), float(rt.get("chandelier_t2_atr_mult", 1.5)) * atr_pct)
+                t3_trigger = max(float(rt.get("chandelier_t3_min_pct", 7.5)), float(rt.get("chandelier_t3_atr_mult", 2.2)) * atr_pct)
+                t2_lock_atr = float(rt.get("chandelier_t2_lock_atr", 0.65))
+                t2_lock_gain = float(rt.get("chandelier_t2_lock_gain_frac", 0.45))
+                t3_floor_atr = float(rt.get("chandelier_t3_floor_atr", 1.0))
+                t3_trail_atr = float(rt.get("chandelier_t3_trail_atr", 1.25))
 
                 target_sl = None
                 tier_label = ""
                 locked_pct = 0.0
 
                 if effective_gain_pct >= t3_trigger:
-                    # Tier 3: Chandelier trailing stop (Peak - 1.25 ATR, floored at +1.0 ATR above entry)
+                    # Tier 3: Chandelier trailing stop
                     if is_buy:
-                        ch_sl = round(max(entry_price + (1.0 * atr_dollar), peak_price - (1.25 * atr_dollar)), 2)
+                        ch_sl = round(max(entry_price + (t3_floor_atr * atr_dollar), peak_price - (t3_trail_atr * atr_dollar)), 2)
                         target_sl = max(curr_sl, ch_sl)
                         locked_pct = round(((target_sl - entry_price) / entry_price) * 100.0, 2)
                     else:
-                        ch_sl = round(min(entry_price - (1.0 * atr_dollar), peak_price + (1.25 * atr_dollar)), 2)
+                        ch_sl = round(min(entry_price - (t3_floor_atr * atr_dollar), peak_price + (t3_trail_atr * atr_dollar)), 2)
                         target_sl = min(curr_sl, ch_sl) if curr_sl > 0 else ch_sl
                         locked_pct = round(((entry_price - target_sl) / entry_price) * 100.0, 2)
-                    tier_label = f"Tier 3 Chandelier (Peak ${peak_price:.2f} - 1.25 ATR)"
+                    tier_label = f"Tier 3 Chandelier (Peak ${peak_price:.2f} - {t3_trail_atr:.2f} ATR)"
 
                 elif effective_gain_pct >= t2_trigger:
-                    # Tier 2: Mid-profit lock (45% of peak gain or +0.65 ATR, whichever is tighter)
+                    # Tier 2: Mid-profit lock
                     if is_buy:
-                        t2_sl = round(max(entry_price + (0.65 * atr_dollar), entry_price + 0.45 * (peak_price - entry_price)), 2)
+                        t2_sl = round(max(entry_price + (t2_lock_atr * atr_dollar), entry_price + t2_lock_gain * (peak_price - entry_price)), 2)
                         target_sl = max(curr_sl, t2_sl)
                         locked_pct = round(((target_sl - entry_price) / entry_price) * 100.0, 2)
                     else:
-                        t2_sl = round(min(entry_price - (0.65 * atr_dollar), entry_price - 0.45 * (entry_price - peak_price)), 2)
+                        t2_sl = round(min(entry_price - (t2_lock_atr * atr_dollar), entry_price - t2_lock_gain * (entry_price - peak_price)), 2)
                         target_sl = min(curr_sl, t2_sl) if curr_sl > 0 else t2_sl
                         locked_pct = round(((entry_price - target_sl) / entry_price) * 100.0, 2)
                     tier_label = f"Tier 2 Profit Lock (+{locked_pct:.1f}% / Peak ${peak_price:.2f})"
@@ -1504,7 +1564,8 @@ def process_paper_position_exits() -> Dict[str, Any]:
 
             cur.execute(f"SELECT optimal_hold_days FROM {schema}.mimir_ticker_parameters WHERE ticker = %s", (ticker,))
             row = cur.fetchone()
-            hold_days = int(row["optimal_hold_days"]) if row and row["optimal_hold_days"] else 10
+            rt_hold = int(get_ultimatrix_runtime_params().get("default_hold_days", 10))
+            hold_days = int(row["optimal_hold_days"]) if row and row["optimal_hold_days"] else rt_hold
 
             if open_dt + timedelta(days=hold_days) <= now_local:
                 # Hold-expiration market closes still respect retail blackout windows to avoid wide opening/closing spreads
@@ -1530,12 +1591,28 @@ def process_paper_position_exits() -> Dict[str, Any]:
                         "ticket": pos["ticket"],
                         "exit_reason": "HOLD_EXPIRATION"
                     })
-                    # Log exit in DB
+                    # Log exit in DB with realized_pnl_pct and linked signal_id
+                    _ent_p = float(pos.get("avg_entry_price") or 0.0)
+                    _ext_p = float(pos.get("current_price") or 0.0)
+                    _pnl_pct = round(((_ext_p - _ent_p) / _ent_p) * 100.0, 4) if _ent_p > 0 and _ext_p > 0 else None
+                    _linked_sig_id = None
+                    try:
+                        cur.execute(
+                            f"SELECT signal_id FROM {schema}.mimir_paper_trade_log "
+                            f"WHERE mt5_ticket = %s AND action IN ('BUY','LONG') AND signal_id IS NOT NULL "
+                            f"ORDER BY id ASC LIMIT 1",
+                            (pos["ticket"],),
+                        )
+                        _sr = cur.fetchone()
+                        if _sr:
+                            _linked_sig_id = _sr["signal_id"] if isinstance(_sr, dict) else _sr[0]
+                    except Exception:
+                        _linked_sig_id = None
                     cur.execute(f"""
                         INSERT INTO {schema}.mimir_paper_trade_log
-                        (ticker, action, entry_price, exit_price, quantity, entry_time, exit_time, exit_reason, realized_pnl, notes, mt5_ticket)
-                        VALUES (%s, 'SELL', %s, %s, %s, %s, %s, 'HOLD_EXPIRATION', %s, 'Auto-closed on hold maturity', %s)
-                    """, (ticker, pos["avg_entry_price"], pos["current_price"], pos["quantity"], open_dt, now_local, pos["unrealized_pnl"], pos["ticket"]))
+                        (signal_id, ticker, action, entry_price, exit_price, quantity, entry_time, exit_time, exit_reason, realized_pnl, realized_pnl_pct, notes, mt5_ticket)
+                        VALUES (%s, %s, 'SELL', %s, %s, %s, %s, %s, 'HOLD_EXPIRATION', %s, %s, 'Auto-closed on hold maturity', %s)
+                    """, (_linked_sig_id, ticker, _ent_p, _ext_p, pos["quantity"], open_dt, now_local, pos["unrealized_pnl"], _pnl_pct, pos["ticket"]))
 
                     try:
                         from backend.app.services.discord_notifier import send_trade_closed_alert

@@ -812,9 +812,9 @@
         });
 
         const RISK_PRESETS = {
-            CONSERVATIVE: { risk_per_trade_pct: 0.5, min_conviction_score: 0.90, max_open_positions: 8, max_positions_per_sector: 2, max_sector_exposure_pct: 15, macro_gate_mode: "STRICT" },
-            BALANCED:     { risk_per_trade_pct: 1.0, min_conviction_score: 0.85, max_open_positions: 15, max_positions_per_sector: 2, max_sector_exposure_pct: 20, macro_gate_mode: "CAUTIOUS" },
-            AGGRESSIVE:   { risk_per_trade_pct: 2.0, min_conviction_score: 0.70, max_open_positions: 25, max_positions_per_sector: 4, max_sector_exposure_pct: 35, macro_gate_mode: "BYPASS" }
+            CONSERVATIVE: { risk_per_trade_pct: 0.5, min_conviction_score: 0.85, max_open_positions: 8, max_positions_per_sector: 2, max_sector_exposure_pct: 16, macro_gate_mode: "STRICT" },
+            BALANCED:     { risk_per_trade_pct: 0.75, min_conviction_score: 0.78, max_open_positions: 12, max_positions_per_sector: 3, max_sector_exposure_pct: 24, macro_gate_mode: "CAUTIOUS" },
+            AGGRESSIVE:   { risk_per_trade_pct: 1.5, min_conviction_score: 0.78, max_open_positions: 25, max_positions_per_sector: 6, max_sector_exposure_pct: 45, macro_gate_mode: "BYPASS" }
         };
 
         function setRiskPresetUI(presetName) {
